@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import Link from 'next/link'
 import {
   Trophy,
@@ -11,13 +11,19 @@ import {
   Flame,
   Users,
   Timer,
-  ArrowRight
+  ArrowRight,
+  Calendar,
+  Check
 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { crearEventoAction } from '../eventos/actions'
 import {
-  crearSimulacion,
-  cambiarEstadoSimulacion
-} from './actions'
+  TipoEvento,
+  EstadoEvento,
+  ModalidadEvento,
+  MODALIDADES_EVENTO,
+} from '@/src/types'
+import ModalLateralDerecho from '@/components/admin/ModalLateralDerecho'
 
 interface SimulacionData {
   id: string
@@ -40,27 +46,65 @@ export default function PanelControlSimulacion({
   totalAsignados,
   totalTiemposRegistrados
 }: PanelControlProps) {
-  const [loading, setLoading] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const submitLockRef = useRef(false)
   const [nombreNueva, setNombreNueva] = useState('')
+  const [tipoEvento, setTipoEvento] = useState<TipoEvento>('SIMULACRO')
+  const [estadoEvento, setEstadoEvento] = useState<EstadoEvento>('INSCRIPCIONES_ABIERTAS')
+  const [fechaEvento, setFechaEvento] = useState('')
+  const [modalidadesActivas, setModalidadesActivas] = useState<ModalidadEvento[]>([
+    'INDIVIDUAL_M',
+    'INDIVIDUAL_F',
+    'DUPLA_M',
+    'DUPLA_F',
+    'DUPLA_MIXTA',
+  ])
   const [mostrarModalCrear, setMostrarModalCrear] = useState(false)
 
-  // Manejador para Crear Nueva Simulación
+  const toggleModalidad = (code: ModalidadEvento) => {
+    setModalidadesActivas((prev) => {
+      if (prev.includes(code)) {
+        if (prev.length <= 1) {
+          toast.error('Debes mantener al menos una modalidad activa.')
+          return prev
+        }
+        return prev.filter((m) => m !== code)
+      }
+      return [...prev, code]
+    })
+  }
+
+  // Manejador para Crear Nuevo Evento Multi-Evento con bloqueo anti-doble-clic
   const handleCrear = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
-    setLoading(true)
+    if (submitLockRef.current || isSubmitting) return
+
+    const nombreFinal =
+      nombreNueva.trim() ||
+      (tipoEvento === 'TEST' ? 'Test Oficial Hyrox' : 'Simulacro Oficial Hyrox')
+
+    submitLockRef.current = true
+    setIsSubmitting(true)
     try {
-      const res = await crearSimulacion(nombreNueva.trim() || undefined)
+      const res = await crearEventoAction({
+        nombre: nombreFinal,
+        tipo: tipoEvento,
+        estado: estadoEvento,
+        fecha_evento: fechaEvento ? new Date(fechaEvento).toISOString() : null,
+        modalidades_activas: modalidadesActivas,
+      })
       if (res.success) {
-        toast.success(`Simulación "${res.data.nombre}" creada exitosamente.`)
+        toast.success(`Evento "${res.data?.nombre || nombreFinal}" creado exitosamente.`)
         setMostrarModalCrear(false)
         setNombreNueva('')
       } else {
-        toast.error(res.error || 'Error al crear la simulación.')
+        toast.error(res.error || 'Error al crear el evento.')
       }
     } catch {
-      toast.error('Error de conexión al crear simulación.')
+      toast.error('Error de conexión al crear evento.')
     } finally {
-      setLoading(false)
+      setIsSubmitting(false)
+      submitLockRef.current = false
     }
   }
 
@@ -76,24 +120,34 @@ export default function PanelControlSimulacion({
 
     switch (simulacion.estado) {
       case 'PENDIENTE':
+      case 'BORRADOR':
+      case 'INSCRIPCIONES_ABIERTAS':
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30">
             <Clock className="w-3.5 h-3.5" />
-            PENDIENTE (ASIGNACIÓN)
+            {simulacion.estado === 'INSCRIPCIONES_ABIERTAS'
+              ? 'INSCRIPCIONES ABIERTAS'
+              : simulacion.estado === 'BORRADOR'
+              ? 'BORRADOR'
+              : 'PENDIENTE (ASIGNACIÓN)'}
           </span>
         )
       case 'EN_CURSO':
+      case 'INSCRIPCIONES_CERRADAS':
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            EN CURSO (COMPITIENDO)
+            {simulacion.estado === 'INSCRIPCIONES_CERRADAS'
+              ? 'INSCRIPCIONES CERRADAS / EN CURSO'
+              : 'EN CURSO (COMPITIENDO)'}
           </span>
         )
       case 'FINALIZADA':
+      case 'FINALIZADO':
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#02D7E5]/15 text-[#02D7E5] border border-[#02D7E5]/30">
             <CheckCircle2 className="w-3.5 h-3.5" />
-            FINALIZADA
+            FINALIZADO
           </span>
         )
       default:
@@ -135,41 +189,33 @@ export default function PanelControlSimulacion({
 
           {/* Botonera de Acciones del Dashboard */}
           <div className="pt-6 mt-4 border-t border-zinc-900 flex flex-wrap items-center gap-3">
-            {/* Si no hay simulación */}
-            {!simulacion ? (
-              <button
-                type="button"
-                onClick={() => setMostrarModalCrear(true)}
-                disabled={loading}
-                className="px-6 py-3 bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-black font-extrabold text-sm rounded-2xl transition-all shadow-[0_4px_20px_rgba(2,215,229,0.35)] flex items-center gap-2 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>Crear Nueva Simulación</span>
-              </button>
-            ) : (
-              /* Si ya está creada: Botón "Ir a Competición" */
-              <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-                <Link
-                  href="/admin/carrera"
-                  className="px-6 py-3 bg-gradient-to-r from-emerald-500 to-[#02D7E5] hover:from-emerald-400 hover:to-[#02D7E5]/90 text-black font-extrabold text-sm rounded-2xl transition-all shadow-[0_4px_20px_rgba(2,215,229,0.35)] flex items-center gap-2 active:scale-[0.98]"
-                >
-                  <Timer className="w-4 h-4 text-black" />
-                  <span>Ir a Competición</span>
-                  <ArrowRight className="w-4 h-4 text-black" />
-                </Link>
+            <button
+              type="button"
+              onClick={() => setMostrarModalCrear(true)}
+              disabled={isSubmitting}
+              className="px-5 py-3 bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-black font-extrabold text-sm rounded-2xl transition-all shadow-[0_4px_20px_rgba(2,215,229,0.35)] flex items-center gap-2 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Crear Evento (Test / Simulacro)</span>
+            </button>
 
-                {simulacion.estado === 'FINALIZADA' && (
-                  <button
-                    type="button"
-                    onClick={() => setMostrarModalCrear(true)}
-                    disabled={loading}
-                    className="px-4 py-3 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-bold text-xs rounded-2xl border border-zinc-800 transition-all flex items-center gap-2 cursor-pointer"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5 text-[#02D7E5]" />
-                    <span>Crear Siguiente Simulación</span>
-                  </button>
-                )}
-              </div>
+            <Link
+              href="/admin/eventos"
+              className="px-5 py-3 bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-xs rounded-2xl border border-zinc-800 transition-all flex items-center gap-2"
+            >
+              <Calendar className="w-4 h-4 text-[#02D7E5]" />
+              <span>Gestor Multi-Evento</span>
+            </Link>
+
+            {simulacion && (
+              <Link
+                href={`/admin/eventos/${simulacion.id}`}
+                className="px-5 py-3 bg-gradient-to-r from-emerald-500 to-[#02D7E5] hover:from-emerald-400 hover:to-[#02D7E5]/90 text-black font-extrabold text-xs rounded-2xl transition-all shadow-[0_4px_20px_rgba(2,215,229,0.25)] flex items-center gap-2 active:scale-[0.98]"
+              >
+                <Timer className="w-4 h-4 text-black" />
+                <span>Gestionar Evento Activo</span>
+                <ArrowRight className="w-4 h-4 text-black" />
+              </Link>
             )}
           </div>
         </div>
@@ -241,57 +287,140 @@ export default function PanelControlSimulacion({
         </div>
       </div>
 
-      {/* Modal UI Real para Crear Nueva Simulación (Sin window.confirm/prompt) */}
-      {mostrarModalCrear && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="relative w-full max-w-md p-6 bg-zinc-950 border border-zinc-800 rounded-3xl shadow-2xl space-y-4 animate-in zoom-in-95 duration-200">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-[#02D7E5]">
-                Configuración de Jornada
-              </span>
-              <h3 className="text-xl font-bold text-white tracking-tight mt-0.5">
-                Crear Nueva Simulación
-              </h3>
-              <p className="text-xs text-zinc-400 mt-1">
-                Ingresa un nombre para la competición o déjalo vacío para asignación automática.
-              </p>
-            </div>
-
-            <form onSubmit={handleCrear} className="space-y-4">
-              <div>
-                <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
-                  Nombre de la Competición
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ej. Simulación Hyrox Categoría Start"
-                  value={nombreNueva}
-                  onChange={(e) => setNombreNueva(e.target.value)}
-                  className="w-full px-4 py-3 bg-zinc-900/80 border border-zinc-800 rounded-2xl text-white placeholder-zinc-500 text-sm focus:outline-none focus:border-[#02D7E5]"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setMostrarModalCrear(false)}
-                  disabled={loading}
-                  className="px-4 py-2.5 rounded-2xl text-zinc-400 hover:text-white text-xs font-bold transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="px-5 py-2.5 bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-black font-bold text-xs rounded-2xl transition-all shadow-md shadow-[#02D7E5]/20 disabled:opacity-50 cursor-pointer"
-                >
-                  {loading ? 'Creando...' : 'Crear Simulación'}
-                </button>
-              </div>
-            </form>
+      {/* Modal Lateral Derecho para Crear Nuevo Evento Parametrizable */}
+      <ModalLateralDerecho
+        isOpen={mostrarModalCrear}
+        onClose={() => setMostrarModalCrear(false)}
+        disabledClose={isSubmitting}
+        subtitulo="Configuración Multi-Evento"
+        titulo="Crear Nuevo Evento Oficial"
+        icono={tipoEvento === 'TEST' ? <Timer className="w-5 h-5" /> : <Flame className="w-5 h-5" />}
+        footer={
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMostrarModalCrear(false)}
+              disabled={isSubmitting}
+              className="flex-1 py-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="form-crear-evento-dashboard"
+              disabled={isSubmitting}
+              className="flex-[2] py-3 bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-black font-extrabold text-xs rounded-2xl transition-all shadow-lg shadow-[#02D7E5]/20 disabled:opacity-50 cursor-pointer"
+            >
+              {isSubmitting ? 'Creando...' : 'Crear Evento'}
+            </button>
           </div>
-        </div>
-      )}
+        }
+      >
+        <p className="text-xs text-zinc-400">
+          Parametriza el tipo de competencia, estado de inscripciones y modalidades activas.
+        </p>
+
+        <form id="form-crear-evento-dashboard" onSubmit={handleCrear} className="space-y-4">
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setTipoEvento('SIMULACRO')}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                tipoEvento === 'SIMULACRO'
+                  ? 'bg-[#02D7E5]/15 border-[#02D7E5] text-white'
+                  : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+              }`}
+            >
+              <span className="text-xs font-bold block">Simulacro</span>
+              <span className="text-[10px] text-zinc-400">Evento completo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTipoEvento('TEST')}
+              className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
+                tipoEvento === 'TEST'
+                  ? 'bg-amber-400/15 border-amber-400 text-white'
+                  : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+              }`}
+            >
+              <span className="text-xs font-bold block">Test Oficial</span>
+              <span className="text-[10px] text-zinc-400">Control de marca</span>
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
+                Nombre del Evento
+              </label>
+              <input
+                type="text"
+                placeholder={
+                  tipoEvento === 'TEST'
+                    ? 'Ej. Test Oficial #5'
+                    : 'Ej. Simulacro Hyrox Factory'
+                }
+                value={nombreNueva}
+                onChange={(e) => setNombreNueva(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-zinc-900/80 border border-zinc-800 rounded-xl text-white placeholder-zinc-500 text-xs focus:outline-none focus:border-[#02D7E5]"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
+                Fecha del Evento
+              </label>
+              <input
+                type="datetime-local"
+                value={fechaEvento}
+                onChange={(e) => setFechaEvento(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-zinc-900/80 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-[#02D7E5]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
+              Estado de Inscripciones
+            </label>
+            <select
+              value={estadoEvento}
+              onChange={(e) => setEstadoEvento(e.target.value as EstadoEvento)}
+              className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-[#02D7E5]"
+            >
+              <option value="INSCRIPCIONES_ABIERTAS">Inscripciones Abiertas</option>
+              <option value="INSCRIPCIONES_CERRADAS">Inscripciones Cerradas</option>
+              <option value="BORRADOR">Borrador</option>
+              <option value="FINALIZADO">Finalizado</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
+              Modalidades Permitidas
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {MODALIDADES_EVENTO.map((mod) => {
+                const active = modalidadesActivas.includes(mod.code)
+                return (
+                  <button
+                    key={mod.code}
+                    type="button"
+                    onClick={() => toggleModalidad(mod.code)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#02D7E5]/15 border-[#02D7E5]/50 text-[#02D7E5]'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>{mod.shortLabel}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </form>
+      </ModalLateralDerecho>
     </section>
   )
 }

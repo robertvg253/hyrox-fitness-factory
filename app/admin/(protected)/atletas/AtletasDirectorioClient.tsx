@@ -9,10 +9,15 @@ import {
   Shirt,
   ShieldCheck,
   AlertCircle,
-  Activity,
   Phone,
-  Mail
+  Mail,
 } from 'lucide-react'
+
+export interface MarcaTestAtleta {
+  etiqueta: string
+  tiempoMs: number
+  tiempoFormato: string
+}
 
 export interface AtletaDirectorioItem {
   id: string
@@ -22,14 +27,9 @@ export interface AtletaDirectorioItem {
   telefono: string | null
   email: string
   talla_franela: string | null
-  tests: {
-    test1: string
-    test2: string
-    test3: string
-    test4: string
-  }
-  promedioMMSS: string
-  prMMSS: string
+  marcasTests: MarcaTestAtleta[]
+  promedioFormato: string
+  prFormato: string
 }
 
 interface Props {
@@ -86,7 +86,7 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
           <div className="flex items-center gap-2">
             <Users className="w-5 h-5 text-[#02D7E5]" />
             <h2 className="text-base font-bold text-white tracking-tight">
-              Directorio General de Atletas
+              Directorio General de Atletas (N Tests • HH:MM:SS.mmm)
             </h2>
           </div>
         </div>
@@ -108,8 +108,8 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
                 <tr className="border-b border-zinc-900 text-[10px] font-bold uppercase tracking-wider text-zinc-400 bg-zinc-900/40">
                   <th className="py-3 px-5">Atleta</th>
                   <th className="py-3 px-4">Contacto</th>
-                  <th className="py-3 px-4 text-center">Tests (1 al 4)</th>
-                  <th className="py-3 px-4 text-center">Promedio</th>
+                  <th className="py-3 px-4 text-center">Historial Dinámico de Tests</th>
+                  <th className="py-3 px-4 text-center">Promedio (HH:MM:SS.mmm)</th>
                   <th className="py-3 px-5 text-center">Mejor Marca (PR)</th>
                 </tr>
               </thead>
@@ -167,29 +167,35 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
                       </div>
                     </td>
 
-                    {/* Tiempos de los 4 Tests */}
+                    {/* Tiempos Dinámicos de N Tests */}
                     <td className="py-4 px-4 text-center">
-                      <div className="inline-grid grid-cols-4 gap-1.5 font-mono text-[11px]">
-                        <span className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-300" title="Test 1">
-                          {atleta.tests.test1}
+                      {atleta.marcasTests.length === 0 ? (
+                        <span className="text-[11px] text-zinc-500 italic">
+                          Sin tests registrados
                         </span>
-                        <span className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-300" title="Test 2">
-                          {atleta.tests.test2}
-                        </span>
-                        <span className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-300" title="Test 3">
-                          {atleta.tests.test3}
-                        </span>
-                        <span className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-zinc-300" title="Test 4">
-                          {atleta.tests.test4}
-                        </span>
-                      </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 font-mono text-[11px]">
+                          {atleta.marcasTests.map((marca, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-200"
+                              title={marca.etiqueta}
+                            >
+                              <strong className="text-[#02D7E5] mr-1 font-sans text-[10px]">
+                                {marca.etiqueta}:
+                              </strong>
+                              {marca.tiempoFormato}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
 
                     {/* Promedio */}
                     <td className="py-4 px-4 text-center">
                       <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-zinc-900/80 border border-zinc-800 font-mono text-zinc-200 font-bold text-xs">
                         <Timer className="w-3.5 h-3.5 text-[#02D7E5]" />
-                        <span>{atleta.promedioMMSS}</span>
+                        <span>{atleta.promedioFormato}</span>
                       </div>
                     </td>
 
@@ -197,7 +203,7 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
                     <td className="py-4 px-5 text-center">
                       <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/10 border border-amber-500/30 font-mono text-amber-300 font-bold text-xs shadow-sm shadow-amber-500/5">
                         <Zap className="w-3.5 h-3.5 text-amber-400" />
-                        <span>{atleta.prMMSS}</span>
+                        <span>{atleta.prFormato}</span>
                       </div>
                     </td>
                   </tr>

@@ -1,25 +1,16 @@
 import { createClient } from '@/src/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import {
-  User,
-  Phone,
-  Mail,
-  Shirt,
-  ShieldCheck,
-  ChevronLeft,
-  Award,
-  CheckCircle2
-} from 'lucide-react'
+import { ArrowLeft, ExternalLink } from 'lucide-react'
 import LogoutButton from './LogoutButton'
+import { obtenerDatosPortalAtleta } from '@/src/lib/atleta-data'
+import { formatFechaEvento12h } from '@/src/utils/time'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 export default async function PerfilAtletaPage() {
   const supabase = await createClient()
-
-  // 1. Obtener la sesión protegida
   const {
     data: { user },
   } = await supabase.auth.getUser()
@@ -28,140 +19,227 @@ export default async function PerfilAtletaPage() {
     redirect('/login')
   }
 
-  // 2. Extraer datos limpios del usuario en public.usuarios (SIN JOIN A SUSCRIPCIONES)
-  const { data: perfil, error } = await supabase
-    .from('usuarios')
-    .select('id, nombres, cedula, telefono, email, talla_franela, rol')
-    .eq('id', user.id)
-    .maybeSingle()
-
-  if (error) {
-    console.error('[Perfil] Error obteniendo datos del atleta:', error)
-  }
-
-  const nombres = perfil?.nombres || 'Atleta Hyrox'
-  const cedula = perfil?.cedula || 'N/A'
-  const email = perfil?.email || user.email || 'N/A'
-  const telefono = perfil?.telefono || 'No registrado'
-  const tallaFranela = perfil?.talla_franela ? `Talla ${perfil.talla_franela}` : 'Sin especificar'
+  const datos = await obtenerDatosPortalAtleta(user.id)
+  const nombres = datos.usuario?.nombres || 'Atleta Hyrox'
+  const cedula = datos.usuario?.cedula || 'N/A'
+  const email = datos.usuario?.email || user.email || 'N/A'
+  const telefono = datos.usuario?.telefono || 'No registrado'
+  const tallaFranela = datos.usuario?.talla_franela || 'N/A'
 
   return (
-    <main className="pb-16 px-4 pt-4 space-y-6 max-w-md mx-auto">
-      {/* 1. Header con Navegación hacia Atrás */}
-      <header className="flex items-center gap-3">
-        <Link
-          href="/dashboard"
-          className="w-10 h-10 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white transition-colors shrink-0"
-          title="Volver al inicio"
-        >
-          <ChevronLeft className="w-5 h-5" />
-        </Link>
-        <div>
-          <span className="text-[10px] font-bold tracking-widest text-[#02D7E5] uppercase">
-            Ajustes de Cuenta
-          </span>
-          <h1 className="text-xl font-bold text-white tracking-tight">
-            Perfil del Atleta
-          </h1>
-        </div>
-      </header>
+    <main className="flex flex-col">
+      {/* =====================================================================
+          BLOQUE 1: HERO EDITORIAL EN NEGRO PURO — FICHA PERSONAL LIMPIA
+      ===================================================================== */}
+      <section className="relative bg-[#080808] text-white overflow-hidden border-b border-white/15">
+        <div
+          className="absolute inset-0 bg-cover bg-center opacity-25 pointer-events-none"
+          style={{ backgroundImage: `url('/images/admin-bg.png')` }}
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#080808]/65 via-[#080808]/85 to-[#080808] pointer-events-none" />
 
-      {/* 2. Tarjeta Bento Principal: Atleta & Credencial */}
-      <section className="relative overflow-hidden rounded-3xl bg-zinc-950/80 backdrop-blur-xl border border-white/10 p-6 shadow-2xl">
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-[#02D7E5] to-transparent opacity-80" />
-        <div className="absolute -bottom-12 -right-12 w-36 h-36 bg-[#02D7E5]/10 rounded-full blur-2xl pointer-events-none" />
+        <div className="relative z-10 px-5 pt-5 pb-8 space-y-6">
+          <div className="flex items-center justify-between gap-2">
+            <Link
+              href="/dashboard"
+              className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-neutral-300 hover:text-[#02D7E5]"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#02D7E5]" />
+              <span>Inicio</span>
+            </Link>
 
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-3xl bg-gradient-to-tr from-[#02D7E5]/25 via-zinc-900 to-zinc-800 border border-[#02D7E5]/40 flex items-center justify-center shadow-lg shadow-[#02D7E5]/15 shrink-0">
-            <User className="w-8 h-8 text-[#02D7E5]" />
+            <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#02D7E5]">
+              (Ficha Oficial)
+            </span>
           </div>
-          <div className="space-y-1 overflow-hidden">
-            <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#02D7E5]/10 text-[#02D7E5] border border-[#02D7E5]/30">
-              <Award className="w-3 h-3" />
-              <span>Competidor Oficial</span>
-            </div>
-            <h2 className="text-lg font-bold text-white tracking-tight truncate">
+
+          <div className="space-y-1.5">
+            <h1 className="font-display text-5xl font-black uppercase leading-[0.92] tracking-tight text-white">
               {nombres}
-            </h2>
-            <p className="text-xs text-zinc-400 flex items-center gap-1.5 font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#02D7E5]" />
-              Ficha Validada
+            </h1>
+            <p className="text-xs font-bold uppercase tracking-widest text-[#02D7E5]">
+              Competidor Oficial • Hyrox Factory
             </p>
           </div>
-        </div>
-      </section>
 
-      {/* 3. Grid Bento: Datos Personales Oficiales */}
-      <section className="space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 px-1">
-          Información Personal y de Carrera
-        </h3>
-
-        <div className="grid grid-cols-2 gap-3">
-          {/* Tarjeta Documento */}
-          <div className="p-4 rounded-3xl bg-zinc-950/70 border border-zinc-800/80 flex flex-col justify-between space-y-2">
-            <div className="w-9 h-9 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[#02D7E5]">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
+          {/* Datos Personales en Grilla Editorial Limpia (sin cajas anidadas) */}
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 pt-5 border-t border-white/15">
             <div>
-              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">
-                Cédula / Documento
-              </span>
-              <span className="text-sm font-bold text-white truncate block">
+              <dt className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400">
+                Documento
+              </dt>
+              <dd className="font-mono text-sm font-bold text-white mt-0.5">
                 {cedula}
-              </span>
+              </dd>
             </div>
-          </div>
 
-          {/* Tarjeta Talla de Franela */}
-          <div className="p-4 rounded-3xl bg-zinc-950/70 border border-zinc-800/80 flex flex-col justify-between space-y-2">
-            <div className="w-9 h-9 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[#02D7E5]">
-              <Shirt className="w-4 h-4" />
-            </div>
             <div>
-              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">
+              <dt className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400">
                 Talla Oficial
-              </span>
-              <span className="text-sm font-bold text-[#02D7E5] block">
+              </dt>
+              <dd className="font-display text-2xl font-black uppercase leading-none text-[#02D7E5] mt-0.5">
                 {tallaFranela}
-              </span>
+              </dd>
             </div>
-          </div>
 
-          {/* Tarjeta Correo */}
-          <div className="col-span-2 p-4 rounded-3xl bg-zinc-950/70 border border-zinc-800/80 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[#02D7E5] shrink-0">
-              <Mail className="w-4 h-4" />
-            </div>
-            <div className="overflow-hidden">
-              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">
+            <div className="col-span-2 pt-2 border-t border-white/10">
+              <dt className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400">
                 Correo Electrónico
-              </span>
-              <span className="text-xs font-bold text-zinc-200 truncate block">
+              </dt>
+              <dd className="text-sm font-semibold text-neutral-200 mt-0.5 truncate">
                 {email}
-              </span>
+              </dd>
             </div>
-          </div>
 
-          {/* Tarjeta Teléfono */}
-          <div className="col-span-2 p-4 rounded-3xl bg-zinc-950/70 border border-zinc-800/80 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[#02D7E5] shrink-0">
-              <Phone className="w-4 h-4" />
-            </div>
-            <div>
-              <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider block">
-                Teléfono de Contacto
-              </span>
-              <span className="text-xs font-bold text-zinc-200 block">
+            <div className="col-span-2 pt-2 border-t border-white/10">
+              <dt className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400">
+                Teléfono
+              </dt>
+              <dd className="font-mono text-sm font-semibold text-neutral-200 mt-0.5">
                 {telefono}
-              </span>
+              </dd>
             </div>
-          </div>
+          </dl>
         </div>
       </section>
 
-      {/* 4. Botón de Cerrar Sesión */}
-      <section className="pt-2">
+      {/* =====================================================================
+          BLOQUE 2: RESUMEN DE MÉTRICAS EN ACENTO #02D7E5
+      ===================================================================== */}
+      <section className="bg-[#02D7E5] text-[#080808] px-5 py-5 grid grid-cols-3 gap-3">
+        <div>
+          <span className="text-[9px] font-extrabold uppercase tracking-widest text-[#080808]/75 block">
+            PR Personal
+          </span>
+          <span className="font-mono text-xs sm:text-sm font-black text-[#080808]">
+            {datos.prFormateado}
+          </span>
+        </div>
+
+        <div className="border-l border-black/20 pl-3">
+          <span className="text-[9px] font-extrabold uppercase tracking-widest text-[#080808]/75 block">
+            Promedio
+          </span>
+          <span className="font-mono text-xs sm:text-sm font-black text-[#080808]">
+            {datos.promedioFormateado}
+          </span>
+        </div>
+
+        <div className="border-l border-black/20 pl-3">
+          <span className="text-[9px] font-extrabold uppercase tracking-widest text-[#080808]/75 block">
+            Completados
+          </span>
+          <span className="font-display text-2xl font-black leading-none text-[#080808]">
+            {datos.eventosCompletados}
+          </span>
+        </div>
+      </section>
+
+      {/* =====================================================================
+          BLOQUE 3: HISTORIAL DEPORTIVO COMPLETO EN BLANCO PURO
+          (Lista Cronológica Unificada de N Tests + N Simulacros)
+      ===================================================================== */}
+      <section className="bg-white text-[#080808] px-5 py-7 space-y-5">
+        <div className="flex items-end justify-between gap-2 pb-3 border-b-2 border-[#080808]">
+          <div className="space-y-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-neutral-500 block">
+              (N Tests y N Simulacros)
+            </span>
+            <h2 className="font-display text-4xl font-black uppercase leading-[0.92] tracking-tight text-[#080808]">
+              HISTORIAL <span className="text-[#02A8B3]">DEPORTIVO</span>
+            </h2>
+          </div>
+
+          <span className="px-2.5 py-1 bg-[#080808] text-[#02D7E5] text-xs font-extrabold">
+            {datos.historialCompleto.length}
+          </span>
+        </div>
+
+        {datos.historialCompleto.length === 0 ? (
+          <div className="py-8 space-y-2 text-center">
+            <h3 className="font-display text-2xl font-bold uppercase text-[#080808]">
+              Tu historial inicia aquí
+            </h3>
+            <p className="text-xs text-neutral-500 leading-relaxed max-w-xs mx-auto">
+              Aún no registras participaciones en Tests ni Simulacros.
+              Inscríbete en la próxima convocatoria desde tu panel.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-black/15">
+            {datos.historialCompleto.map((item) => (
+              <article
+                key={item.id}
+                className="py-4 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="px-2 py-0.5 bg-[#080808] text-[#02D7E5] text-[9px] font-extrabold uppercase tracking-widest">
+                      {item.tipo}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-widest ${
+                        item.estado === 'CLASIFICADO'
+                          ? 'bg-[#02D7E5] text-[#080808]'
+                          : item.estado === 'INSCRITO'
+                          ? 'bg-neutral-200 text-[#080808]'
+                          : 'bg-red-100 text-red-700'
+                      }`}
+                    >
+                      {item.estado}
+                    </span>
+                    {item.esPR && (
+                      <span className="px-1.5 py-0.5 bg-[#080808] text-white text-[9px] font-black uppercase">
+                        PR
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="font-display text-2xl font-bold uppercase leading-none text-[#080808] truncate">
+                    {item.nombre}
+                  </h3>
+
+                  <p className="text-xs font-semibold text-neutral-500">
+                    {item.modalidadLabel}
+                    {item.fecha ? ` • ${formatFechaEvento12h(item.fecha)}` : ''}
+                  </p>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <span
+                    className={`font-mono text-sm font-black block ${
+                      item.tiempoMs ? 'text-[#080808]' : 'text-neutral-400'
+                    }`}
+                  >
+                    {item.tiempoFormato}
+                  </span>
+                  <span className="text-[9px] font-bold uppercase tracking-widest text-neutral-400">
+                    HH:MM:SS.mmm
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* =====================================================================
+          BLOQUE 4: POLÍTICAS Y CIERRE DE SESIÓN EN NEGRO PURO
+      ===================================================================== */}
+      <section className="bg-[#080808] text-white px-5 py-7 space-y-5 border-t border-white/15">
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-neutral-400 font-semibold">
+            Privacidad y reglamento
+          </span>
+          <Link
+            href="/privacidad"
+            className="inline-flex items-center gap-1 font-extrabold uppercase tracking-wider text-[#02D7E5] hover:underline"
+          >
+            <span>Ver políticas</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
         <LogoutButton />
       </section>
     </main>

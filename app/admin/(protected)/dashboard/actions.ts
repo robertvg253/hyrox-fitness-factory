@@ -12,18 +12,52 @@ function getAdminClient() {
   )
 }
 
+async function verificarAdminAutenticado(): Promise<{
+  ok: boolean
+  userId?: string
+  error?: string
+}> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { ok: false, error: 'Sesión no autenticada.' }
+  }
+
+  const supabaseAdmin = getAdminClient()
+  const { data: usuario } = await supabaseAdmin
+    .from('usuarios')
+    .select('id, rol')
+    .eq('id', user.id)
+    .maybeSingle()
+
+  const rol = (usuario?.rol || '').toLowerCase().trim()
+  if (rol !== 'admin' && rol !== 'superadmin') {
+    return {
+      ok: false,
+      error: 'Acceso denegado. Se requiere rol de Administrador.',
+    }
+  }
+
+  return { ok: true, userId: user.id }
+}
+
 /**
- * 1. Crear Nueva Simulación
+ * 1. Crear Nueva Simulación (Unificado en public.eventos + sincronización en public.simulaciones)
  */
 export async function crearSimulacion(nombrePersonalizado?: string) {
   try {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
     const supabaseAdmin = getAdminClient()
 
-    // Si no se envía nombre, generar correlativo automático
     let nombreFinal = nombrePersonalizado?.trim()
     if (!nombreFinal) {
       const { count } = await supabaseAdmin
-        .from('simulaciones')
+        .from('eventos')
         .select('*', { count: 'exact', head: true })
       
       const correlativo = (count ?? 0) + 1
@@ -31,21 +65,37 @@ export async function crearSimulacion(nombrePersonalizado?: string) {
     }
 
     const { data, error } = await supabaseAdmin
-      .from('simulaciones')
+      .from('eventos')
       .insert({
         nombre: nombreFinal,
-        estado: 'PENDIENTE',
-        tabla_liberada: false
+        tipo: 'SIMULACRO',
+        estado: 'INSCRIPCIONES_ABIERTAS',
+        tabla_liberada: false,
+        heats_liberados: false
       })
       .select()
       .single()
 
     if (error) {
       console.error('[crearSimulacion] Error:', error)
-      return { success: false, error: 'Error al crear la simulación: ' + error.message }
+      return { success: false, error: 'Error al crear el evento: ' + error.message }
+    }
+
+    // Sincronizar con public.simulaciones para compatibilidad legacy
+    try {
+      await supabaseAdmin.from('simulaciones').upsert({
+        id: data.id,
+        nombre: data.nombre,
+        estado: 'PENDIENTE',
+        tabla_liberada: false,
+        heats_liberados: false
+      })
+    } catch {
+      // Ignorar si no aplica
     }
 
     revalidatePath('/admin/dashboard')
+    revalidatePath('/admin/eventos')
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/competicion')
     return { success: true, data }
@@ -56,26 +106,50 @@ export async function crearSimulacion(nombrePersonalizado?: string) {
 }
 
 /**
- * 2. Cambiar Estado de la Simulación ('PENDIENTE' -> 'EN_CURSO' -> 'FINALIZADA')
+ * 2. Cambiar Estado de la Simulación (Unificado en public.eventos + sincronización en public.simulaciones)
  */
 export async function cambiarEstadoSimulacion(
   simulacionId: string,
   nuevoEstado: 'PENDIENTE' | 'EN_CURSO' | 'FINALIZADA'
 ) {
   try {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
     const supabaseAdmin = getAdminClient()
 
+    const estadoEvento =
+      nuevoEstado === 'FINALIZADA'
+        ? 'FINALIZADO'
+        : nuevoEstado === 'EN_CURSO'
+        ? 'INSCRIPCIONES_CERRADAS'
+        : 'INSCRIPCIONES_ABIERTAS'
+
     const { error } = await supabaseAdmin
-      .from('simulaciones')
-      .update({ estado: nuevoEstado })
+      .from('eventos')
+      .update({
+        estado: estadoEvento,
+        updated_at: new Date().toISOString()
+      })
       .eq('id', simulacionId)
 
     if (error) {
-      console.error('[cambiarEstadoSimulacion] Error:', error)
+      console.error('[cambiarEstadoSimulacion] Error en public.eventos:', error)
       return { success: false, error: 'Error al actualizar el estado: ' + error.message }
     }
 
+    // Sincronización con tabla legacy public.simulaciones
+    try {
+      await supabaseAdmin
+        .from('simulaciones')
+        .update({ estado: nuevoEstado })
+        .eq('id', simulacionId)
+    } catch {
+      // Ignorar si no existe en simulaciones
+    }
+
     revalidatePath('/admin/dashboard')
+    revalidatePath('/admin/eventos')
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/competicion')
     return { success: true, estado: nuevoEstado }
@@ -86,23 +160,40 @@ export async function cambiarEstadoSimulacion(
 }
 
 /**
- * 3. Toggle de Liberar / Ocultar Tabla de Posiciones
+ * 3. Toggle de Liberar / Ocultar Tabla de Posiciones (Única Fuente de Verdad: public.eventos + sync simulaciones)
  */
 export async function toggleTablaLiberada(simulacionId: string, liberar: boolean) {
   try {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
     const supabaseAdmin = getAdminClient()
 
     const { error } = await supabaseAdmin
-      .from('simulaciones')
-      .update({ tabla_liberada: liberar })
+      .from('eventos')
+      .update({
+        tabla_liberada: liberar,
+        updated_at: new Date().toISOString()
+      })
       .eq('id', simulacionId)
 
     if (error) {
-      console.error('[toggleTablaLiberada] Error:', error)
+      console.error('[toggleTablaLiberada] Error en public.eventos:', error)
       return { success: false, error: 'Error al cambiar visibilidad de la tabla: ' + error.message }
     }
 
+    // Sincronizar con public.simulaciones para evitar cualquier desfase con tablas legacy
+    try {
+      await supabaseAdmin
+        .from('simulaciones')
+        .update({ tabla_liberada: liberar })
+        .eq('id', simulacionId)
+    } catch {
+      // Ignorar si no existe en simulaciones
+    }
+
     revalidatePath('/admin/dashboard')
+    revalidatePath('/admin/eventos')
     revalidatePath('/admin/leaderboard')
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/competicion')
@@ -123,6 +214,9 @@ export async function asignarHeatAtleta(
   promedioPrevioSegundos?: number
 ) {
   try {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
     const supabaseAdmin = getAdminClient()
 
     // 1. Verificar si ya existe fila para este atleta en esta simulación
@@ -177,6 +271,9 @@ export async function guardarTiempoResultado(
   tiempoFormatoMMSS: string
 ) {
   try {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
     const supabaseAdmin = getAdminClient()
 
     // Parsear MM:SS a segundos enteros

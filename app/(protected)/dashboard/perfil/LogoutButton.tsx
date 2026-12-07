@@ -24,9 +24,10 @@ export default function LogoutButton() {
 
   return (
     <button
+      type="button"
       onClick={handleLogout}
       disabled={loading}
-      className="w-full flex items-center justify-center gap-2 p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 hover:text-red-300 active:scale-[0.98] transition-all font-bold text-sm tracking-wide disabled:opacity-50"
+      className="w-full h-13 flex items-center justify-center gap-2 border-2 border-red-500 bg-[#080808] text-red-400 hover:bg-red-600 hover:text-white hover:border-red-600 transition-colors font-display text-lg font-extrabold uppercase tracking-wider cursor-pointer disabled:opacity-50"
     >
       <LogOut className="w-4 h-4" />
       <span>{loading ? 'Cerrando sesión...' : 'Cerrar Sesión'}</span>

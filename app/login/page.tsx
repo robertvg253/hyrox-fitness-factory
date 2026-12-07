@@ -75,9 +75,17 @@ export default function LoginPage() {
           </div>
 
           <div className="space-y-2">
-            <label className="block text-sm font-medium text-zinc-400 ml-1">
-              Contraseña
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-sm font-medium text-zinc-400 ml-1">
+                Contraseña
+              </label>
+              <Link
+                href="/recuperar-contrasena"
+                className="text-xs font-bold text-[#02D7E5] hover:underline"
+              >
+                ¿Olvidaste tu contraseña?
+              </Link>
+            </div>
             <input
               required
               type="password"
@@ -85,7 +93,7 @@ export default function LoginPage() {
               value={password}
               onChange={e => setPassword(e.target.value)}
               disabled={loading}
-              className="w-full p-4 bg-black border border-zinc-800 rounded-xl text-white placeholder-zinc-600 focus:outline-none focus:ring-1 focus:ring-[#02D7E5] focus:border-[#02D7E5] transition-all disabled:opacity-50 font-medium"
+              className="w-full p-4 bg-black border border-zinc-800 rounded-xl text-base text-white placeholder-zinc-600 focus:outline-none focus:ring-1 focus:ring-[#02D7E5] focus:border-[#02D7E5] transition-all disabled:opacity-50 font-medium"
               placeholder="••••••••"
             />
           </div>
@@ -101,9 +109,12 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="flex flex-col items-center gap-2 pt-6 border-t border-zinc-900">
-          <Link href="/activacion" className="text-sm font-medium text-zinc-400 hover:text-white transition-colors flex items-center gap-1">
-            ¿Tienes cupo asignado? <span className="text-[#02D7E5] font-bold">Activa tu cuenta aquí</span>
+        <div className="flex flex-col items-center gap-2.5 pt-6 border-t border-zinc-900">
+          <Link href="/registro" className="text-sm font-medium text-zinc-300 hover:text-white transition-colors">
+            ¿Nuevo atleta? <span className="text-[#02D7E5] font-bold">Regístrate gratis aquí</span>
+          </Link>
+          <Link href="/activacion" className="text-xs font-medium text-zinc-500 hover:text-zinc-300 transition-colors">
+            ¿Tienes cupo asignado? Activa tu cuenta
           </Link>
         </div>
       </div>

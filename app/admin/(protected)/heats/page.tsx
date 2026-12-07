@@ -27,13 +27,24 @@ export default async function HeatsPage() {
     redirect('/admin/login')
   }
 
-  // 2. Obtener simulación activa o más reciente
-  const { data: simulacionReciente } = await supabase
-    .from('simulaciones')
-    .select('id, nombre, estado, tabla_liberada, heats_liberados, fecha_creacion')
-    .order('fecha_creacion', { ascending: false })
+  // 2. ÚNICA FUENTE DE VERDAD: Obtener evento activo o más reciente desde public.eventos
+  const { data: eventoReciente } = await supabase
+    .from('eventos')
+    .select('id, nombre, estado, tabla_liberada, heats_liberados, created_at')
+    .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
+
+  const simulacionReciente = eventoReciente
+    ? {
+        id: eventoReciente.id,
+        nombre: eventoReciente.nombre,
+        estado: eventoReciente.estado,
+        tabla_liberada: Boolean(eventoReciente.tabla_liberada),
+        heats_liberados: Boolean(eventoReciente.heats_liberados),
+        fecha_creacion: eventoReciente.created_at,
+      }
+    : null
 
   // 3. Obtener todas las categorías del sistema
   const { data: categoriasData } = await supabase

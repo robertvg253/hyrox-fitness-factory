@@ -1,5 +1,9 @@
 import Sidebar from './components/Sidebar'
 import { TenantProvider } from './components/TenantProvider'
+import {
+  AdminLayoutProvider,
+  AdminMainContainer,
+} from './components/AdminLayoutContext'
 import { createClient } from '@/src/utils/supabase/server'
 import { redirect } from 'next/navigation'
 
@@ -44,28 +48,30 @@ export default async function AdminLayout({
   // 4. Si el rol === 'admin', permite el renderizado del children
   return (
     <TenantProvider initialSedes={[]} initialActiveSede={null}>
-      <div className="flex h-screen w-full overflow-hidden font-sans relative text-white bg-black">
-        {/* Fondo Fotográfico Fijo */}
-        <div 
-          className="fixed inset-0 z-0 bg-cover bg-center bg-no-repeat opacity-30 pointer-events-none"
-          style={{ backgroundImage: 'url("/images/admin-bg.png")' }}
-        />
-        
-        {/* Capa de Contraste (Overlay) */}
-        <div className="fixed inset-0 z-0 bg-black/75 pointer-events-none" />
-
-        {/* Contenido Principal */}
-        <div className="relative z-10 flex h-full w-full">
-          <Sidebar 
-            initialRole={rol}
-            initialName={usuario?.nombres || 'Administrador'}
-            initialEmail={usuario?.email || user.email || ''}
+      <AdminLayoutProvider>
+        <div className="flex h-screen w-full overflow-hidden font-sans relative text-white bg-black">
+          {/* Fondo Fotográfico Fijo */}
+          <div 
+            className="fixed inset-0 z-0 bg-cover bg-center bg-no-repeat opacity-30 pointer-events-none"
+            style={{ backgroundImage: 'url("/images/admin-bg.png")' }}
           />
-          <main className="flex-1 overflow-y-auto relative bg-transparent">
-            {children}
-          </main>
+          
+          {/* Capa de Contraste (Overlay) */}
+          <div className="fixed inset-0 z-0 bg-black/75 pointer-events-none" />
+
+          {/* Contenido Principal */}
+          <div className="relative z-10 flex h-full w-full">
+            <Sidebar 
+              initialRole={rol}
+              initialName={usuario?.nombres || 'Administrador'}
+              initialEmail={usuario?.email || user.email || ''}
+            />
+            <AdminMainContainer>
+              {children}
+            </AdminMainContainer>
+          </div>
         </div>
-      </div>
+      </AdminLayoutProvider>
     </TenantProvider>
   )
 }

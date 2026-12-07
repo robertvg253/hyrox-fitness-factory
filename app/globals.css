@@ -12,6 +12,7 @@
 
   /* Global Fonts */
   --font-sans: var(--font-rubik), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-barlow-condensed), ui-sans-serif, system-ui, sans-serif;
 }
 
 :root {

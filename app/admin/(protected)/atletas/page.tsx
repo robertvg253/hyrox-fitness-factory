@@ -1,17 +1,15 @@
 import { createClient } from '@/src/utils/supabase/server'
+import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
-import AtletasDirectorioClient, { AtletaDirectorioItem } from './AtletasDirectorioClient'
-import { Users, ShieldCheck } from 'lucide-react'
+import AtletasDirectorioClient, {
+  AtletaDirectorioItem,
+  MarcaTestAtleta,
+} from './AtletasDirectorioClient'
+import { Users } from 'lucide-react'
+import { formatMsToTime, resolveTiempoMs } from '@/src/utils/time'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
-
-function formatSegundosAMM_SS(totalSec: number | null | undefined): string {
-  if (totalSec === null || totalSec === undefined || totalSec <= 0) return '--:--'
-  const m = Math.floor(totalSec / 60)
-  const s = totalSec % 60
-  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-}
 
 export default async function AtletasPage() {
   const supabase = await createClient()
@@ -25,8 +23,13 @@ export default async function AtletasPage() {
     redirect('/admin/login')
   }
 
+  const supabaseAdmin = createAdminClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
+
   // 2. Fetch de todos los atletas registrados
-  const { data: usuariosAtletas } = await supabase
+  const { data: usuariosAtletas } = await supabaseAdmin
     .from('usuarios')
     .select('id, nombres, cedula, telefono, email, talla_franela, rol')
     .ilike('rol', 'atleta')
@@ -34,51 +37,86 @@ export default async function AtletasPage() {
 
   const atletasList = usuariosAtletas || []
 
-  // 3. Fetch de todos los tiempos históricos
-  const { data: todosTiempos } = await supabase
-    .from('tiempos_historicos')
-    .select('usuario_id, numero_test, tiempo_segundos')
+  // 3. Fetch de eventos tipo TEST y resultados en milisegundos (arquitectura N Tests)
+  const { data: eventosTest } = await supabaseAdmin
+    .from('eventos')
+    .select('id, nombre, tipo, fecha_evento')
+    .eq('tipo', 'TEST')
+    .order('created_at', { ascending: true })
 
-  // Agrupar tiempos por atleta
-  const tiemposMap = new Map<string, Map<number, number>>()
-  todosTiempos?.forEach((t) => {
-    if (t.usuario_id && typeof t.tiempo_segundos === 'number' && t.tiempo_segundos > 0) {
-      const userTests = tiemposMap.get(t.usuario_id) || new Map<number, number>()
-      userTests.set(t.numero_test, t.tiempo_segundos)
-      tiemposMap.set(t.usuario_id, userTests)
+  const testEventosMap = new Map<string, string>()
+  eventosTest?.forEach((ev: any) => {
+    testEventosMap.set(ev.id, ev.nombre)
+  })
+
+  const { data: resultadosEventos } = await supabaseAdmin
+    .from('resultados_eventos')
+    .select('usuario_id, evento_id, tiempo_ms, dorsal')
+
+  // 4. Fetch de tiempos históricos (retrocompatible con N tests)
+  const { data: todosTiempos } = await supabaseAdmin
+    .from('tiempos_historicos')
+    .select('usuario_id, numero_test, tiempo_segundos, tiempo_ms, evento_id')
+    .order('numero_test', { ascending: true })
+
+  // Agrupar marcas de N Tests por atleta en milisegundos
+  const marcasPorAtleta = new Map<string, MarcaTestAtleta[]>()
+
+  resultadosEventos?.forEach((r: any) => {
+    if (
+      r.usuario_id &&
+      testEventosMap.has(r.evento_id) &&
+      typeof r.tiempo_ms === 'number' &&
+      r.tiempo_ms > 0
+    ) {
+      const list = marcasPorAtleta.get(r.usuario_id) || []
+      list.push({
+        etiqueta: testEventosMap.get(r.evento_id) || 'Test',
+        tiempoMs: r.tiempo_ms,
+        tiempoFormato: formatMsToTime(r.tiempo_ms),
+      })
+      marcasPorAtleta.set(r.usuario_id, list)
     }
   })
 
-  // 3.1 Fetch de dorsales de participantes en la simulación activa o más reciente
-  const { data: simulacionReciente } = await supabase
-    .from('simulaciones')
-    .select('id')
-    .order('fecha_creacion', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-
-  const dorsalesMap = new Map<string, string>()
-  if (simulacionReciente?.id) {
-    const { data: participantes } = await supabase
-      .from('participantes_simulacion')
-      .select('usuario_id, dorsal')
-      .eq('simulacion_id', simulacionReciente.id)
-
-    participantes?.forEach((p) => {
-      if (p.usuario_id && p.dorsal) {
-        dorsalesMap.set(p.usuario_id, p.dorsal)
+  todosTiempos?.forEach((t: any) => {
+    const ms = resolveTiempoMs(t.tiempo_ms, t.tiempo_segundos)
+    if (t.usuario_id && ms && ms > 0) {
+      const list = marcasPorAtleta.get(t.usuario_id) || []
+      const label =
+        (t.evento_id && testEventosMap.get(t.evento_id)) || `Test ${t.numero_test}`
+      if (!list.some((item) => item.etiqueta === label)) {
+        list.push({
+          etiqueta: label,
+          tiempoMs: ms,
+          tiempoFormato: formatMsToTime(ms),
+        })
+        marcasPorAtleta.set(t.usuario_id, list)
       }
-    })
-  }
+    }
+  })
 
-  // 4. Formatear datos para el Directorio
+  // 5. Fetch de dorsales de participantes en simulaciones/eventos
+  const dorsalesMap = new Map<string, string>()
+  const { data: participantes } = await supabaseAdmin
+    .from('participantes_simulacion')
+    .select('usuario_id, dorsal')
+
+  participantes?.forEach((p: any) => {
+    if (p.usuario_id && p.dorsal) {
+      dorsalesMap.set(p.usuario_id, p.dorsal)
+    }
+  })
+
+  // 6. Formatear datos para el Directorio Dinámico (N Tests en milisegundos)
   const atletasFormatted: AtletaDirectorioItem[] = atletasList.map((atleta) => {
-    const userTests = tiemposMap.get(atleta.id) || new Map<number, number>()
-    const testList = Array.from(userTests.values())
+    const marcas = marcasPorAtleta.get(atleta.id) || []
+    const tiemposMsValidos = marcas.map((m) => m.tiempoMs).filter((ms) => ms > 0)
 
-    const suma = testList.reduce((acc, v) => acc + v, 0)
-    const promSec = testList.length > 0 ? Math.round(suma / testList.length) : 0
-    const prSec = testList.length > 0 ? Math.min(...testList) : 0
+    const sumaMs = tiemposMsValidos.reduce((acc, v) => acc + v, 0)
+    const promMs =
+      tiemposMsValidos.length > 0 ? Math.round(sumaMs / tiemposMsValidos.length) : 0
+    const prMs = tiemposMsValidos.length > 0 ? Math.min(...tiemposMsValidos) : 0
 
     return {
       id: atleta.id,
@@ -88,14 +126,9 @@ export default async function AtletasPage() {
       telefono: atleta.telefono || null,
       email: atleta.email || 'N/A',
       talla_franela: atleta.talla_franela || null,
-      tests: {
-        test1: formatSegundosAMM_SS(userTests.get(1)),
-        test2: formatSegundosAMM_SS(userTests.get(2)),
-        test3: formatSegundosAMM_SS(userTests.get(3)),
-        test4: formatSegundosAMM_SS(userTests.get(4)),
-      },
-      promedioMMSS: formatSegundosAMM_SS(promSec),
-      prMMSS: formatSegundosAMM_SS(prSec),
+      marcasTests: marcas,
+      promedioFormato: formatMsToTime(promMs),
+      prFormato: formatMsToTime(prMs),
     }
   })
 
@@ -113,7 +146,7 @@ export default async function AtletasPage() {
             Atletas Registrados
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Consulta consolidada de competidores, tiempos históricos en los 4 tests y récords personales (PR).
+            Consulta consolidada de competidores, historial dinámico de N Tests en milisegundos (HH:MM:SS.mmm) y récords personales (PR).
           </p>
         </div>
 

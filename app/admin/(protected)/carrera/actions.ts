@@ -1,7 +1,9 @@
 'use server'
 
+import { createClient } from '@/src/utils/supabase/server'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { revalidatePath } from 'next/cache'
+import { parseTimeToMs, formatMsToTime } from '@/src/utils/time'
 
 function getAdminClient() {
   return createAdminClient(
@@ -10,65 +12,72 @@ function getAdminClient() {
   )
 }
 
-/**
- * Convierte un texto en formato MM:SS a número total de segundos.
- * Ejemplo: "42:15" -> 2535
- */
-function parseMMSSASegundos(texto: string): number | null {
-  const limpio = texto.trim()
-  if (!limpio) return null
+async function verificarAdminAutenticado(): Promise<{
+  ok: boolean
+  userId?: string
+  error?: string
+}> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
 
-  if (limpio.includes(':')) {
-    const partes = limpio.split(':')
-    if (partes.length === 2) {
-      const m = parseInt(partes[0], 10)
-      const s = parseInt(partes[1], 10)
-      if (!isNaN(m) && !isNaN(s) && m >= 0 && s >= 0 && s < 60) {
-        return m * 60 + s
-      }
-    }
-  } else {
-    const num = parseInt(limpio, 10)
-    if (!isNaN(num) && num > 0) return num
+  if (!user) {
+    return { ok: false, error: 'Sesión no autenticada.' }
   }
-  return null
-}
 
-function formatSegundosAMM_SS(totalSec: number | null | undefined): string {
-  if (totalSec === null || totalSec === undefined || totalSec <= 0) return '--:--'
-  const m = Math.floor(totalSec / 60)
-  const s = totalSec % 60
-  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+  const supabaseAdmin = getAdminClient()
+  const { data: usuario } = await supabaseAdmin
+    .from('usuarios')
+    .select('id, rol')
+    .eq('id', user.id)
+    .maybeSingle()
+
+  const rol = (usuario?.rol || '').toLowerCase().trim()
+  if (rol !== 'admin' && rol !== 'superadmin') {
+    return {
+      ok: false,
+      error: 'Acceso denegado. Se requiere rol de Administrador.',
+    }
+  }
+
+  return { ok: true, userId: user.id }
 }
 
 /**
- * Arrancar la simulación:
- * Condición estricta: Solo permitido si heats_liberados === true.
+ * Arrancar la competición:
+ * Única fuente de verdad: public.eventos (estado -> 'INSCRIPCIONES_CERRADAS') + sincronización con public.simulaciones ('EN_CURSO').
  */
 export async function arrancarSimulacion(simulacionId: string) {
   try {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
     const supabaseAdmin = getAdminClient()
 
-    // 1. Validar que la simulación exista
-    const { data: sim, error: errFetch } = await supabaseAdmin
-      .from('simulaciones')
-      .select('id, estado')
+    // 1. Actualizar estado en public.eventos (Única Fuente de Verdad)
+    const { error: errUpdateEv } = await supabaseAdmin
+      .from('eventos')
+      .update({
+        estado: 'INSCRIPCIONES_CERRADAS',
+        updated_at: new Date().toISOString()
+      })
       .eq('id', simulacionId)
-      .single()
 
-    if (errFetch || !sim) {
-      return { success: false, error: 'Simulación no encontrada.' }
+    if (errUpdateEv) throw errUpdateEv
+
+    // 2. Sincronizar con tabla legacy public.simulaciones
+    try {
+      await supabaseAdmin
+        .from('simulaciones')
+        .update({ estado: 'EN_CURSO' })
+        .eq('id', simulacionId)
+    } catch {
+      // Ignorar si no existe en simulaciones
     }
 
-    // 2. Cambiar estado a EN_CURSO
-    const { error: errUpdate } = await supabaseAdmin
-      .from('simulaciones')
-      .update({ estado: 'EN_CURSO' })
-      .eq('id', simulacionId)
-
-    if (errUpdate) throw errUpdate
-
     revalidatePath('/admin/carrera')
+    revalidatePath('/admin/eventos')
     revalidatePath('/admin/dashboard')
     revalidatePath('/admin/heats')
     revalidatePath('/admin/leaderboard')
@@ -83,20 +92,37 @@ export async function arrancarSimulacion(simulacionId: string) {
 }
 
 /**
- * Finalizar la simulación
+ * Finalizar la competición:
+ * Única fuente de verdad: public.eventos (estado -> 'FINALIZADO') + sincronización con public.simulaciones ('FINALIZADA').
  */
 export async function finalizarSimulacion(simulacionId: string) {
   try {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
     const supabaseAdmin = getAdminClient()
 
     const { error } = await supabaseAdmin
-      .from('simulaciones')
-      .update({ estado: 'FINALIZADA' })
+      .from('eventos')
+      .update({
+        estado: 'FINALIZADO',
+        updated_at: new Date().toISOString()
+      })
       .eq('id', simulacionId)
 
     if (error) throw error
 
+    try {
+      await supabaseAdmin
+        .from('simulaciones')
+        .update({ estado: 'FINALIZADA' })
+        .eq('id', simulacionId)
+    } catch {
+      // Ignorar si no existe en simulaciones
+    }
+
     revalidatePath('/admin/carrera')
+    revalidatePath('/admin/eventos')
     revalidatePath('/admin/dashboard')
     revalidatePath('/admin/heats')
     revalidatePath('/admin/leaderboard')
@@ -111,7 +137,7 @@ export async function finalizarSimulacion(simulacionId: string) {
 }
 
 /**
- * Guardar tiempo oficial de competición para un atleta (Registro ultra-rápido en vivo)
+ * Guardar tiempo oficial de competición para un atleta en milisegundos (HH:MM:SS.mmm -> tiempo_ms)
  */
 export async function guardarTiempoResultado(
   simulacionId: string,
@@ -119,20 +145,27 @@ export async function guardarTiempoResultado(
   tiempoTexto: string
 ) {
   try {
-    const segundos = parseMMSSASegundos(tiempoTexto)
-    if (segundos === null || segundos <= 0) {
+    const auth = await verificarAdminAutenticado()
+    if (!auth.ok) return { success: false, error: auth.error }
+
+    const parsed = parseTimeToMs(tiempoTexto)
+    if (!parsed.valid || typeof parsed.tiempoMs !== 'number' || parsed.tiempoMs <= 0) {
       return {
         success: false,
-        error: 'Ingresa un tiempo válido en formato MM:SS (ej. 42:30).'
+        error:
+          parsed.error ||
+          'Ingresa un tiempo válido en formato HH:MM:SS.mmm (ej. 00:42:30.250).'
       }
     }
 
+    const tiempoMs = parsed.tiempoMs
+    const segundos = Math.max(1, Math.round(tiempoMs / 1000))
     const supabaseAdmin = getAdminClient()
 
-    // Verificar si ya existe en participantes_simulacion
+    // 1. Verificar si ya existe en participantes_simulacion
     const { data: existente } = await supabaseAdmin
       .from('participantes_simulacion')
-      .select('id')
+      .select('id, dorsal, heat_asignado, partner_nombres, modalidad')
       .eq('simulacion_id', simulacionId)
       .eq('usuario_id', usuarioId)
       .maybeSingle()
@@ -142,11 +175,22 @@ export async function guardarTiempoResultado(
         .from('participantes_simulacion')
         .update({
           tiempo_resultado_segundos: segundos,
+          tiempo_ms: tiempoMs,
           asistio: true
         })
         .eq('id', existente.id)
 
-      if (error) throw error
+      if (error) {
+        // Fallback si la columna tiempo_ms aún no existe antes de correr la migración SQL
+        const { error: fallbackErr } = await supabaseAdmin
+          .from('participantes_simulacion')
+          .update({
+            tiempo_resultado_segundos: segundos,
+            asistio: true
+          })
+          .eq('id', existente.id)
+        if (fallbackErr) throw fallbackErr
+      }
     } else {
       const { error } = await supabaseAdmin
         .from('participantes_simulacion')
@@ -154,13 +198,45 @@ export async function guardarTiempoResultado(
           simulacion_id: simulacionId,
           usuario_id: usuarioId,
           tiempo_resultado_segundos: segundos,
+          tiempo_ms: tiempoMs,
           asistio: true
         })
 
-      if (error) throw error
+      if (error) {
+        const { error: fallbackErr } = await supabaseAdmin
+          .from('participantes_simulacion')
+          .insert({
+            simulacion_id: simulacionId,
+            usuario_id: usuarioId,
+            tiempo_resultado_segundos: segundos,
+            asistio: true
+          })
+        if (fallbackErr) throw fallbackErr
+      }
+    }
+
+    // 2. Sincronizar idempotentemente en public.resultados_eventos si la tabla existe
+    try {
+      await supabaseAdmin.from('resultados_eventos').upsert(
+        {
+          evento_id: simulacionId,
+          usuario_id: usuarioId,
+          modalidad: (existente?.modalidad as any) || 'INDIVIDUAL_M',
+          dorsal: existente?.dorsal || null,
+          heat_asignado: existente?.heat_asignado || null,
+          partner_nombres: existente?.partner_nombres || null,
+          tiempo_ms: tiempoMs,
+          estado_participacion: 'CLASIFICADO',
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'evento_id,usuario_id' }
+      )
+    } catch {
+      // Ignorar si la migración SQL aún no se ha aplicado
     }
 
     revalidatePath('/admin/carrera')
+    revalidatePath('/admin/eventos')
     revalidatePath('/admin/dashboard')
     revalidatePath('/admin/leaderboard')
     revalidatePath('/dashboard')
@@ -169,7 +245,8 @@ export async function guardarTiempoResultado(
     return {
       success: true,
       segundos,
-      formateado: formatSegundosAMM_SS(segundos)
+      tiempoMs,
+      formateado: formatMsToTime(tiempoMs)
     }
   } catch (err: any) {
     console.error('[guardarTiempoResultado] Excepción:', err)

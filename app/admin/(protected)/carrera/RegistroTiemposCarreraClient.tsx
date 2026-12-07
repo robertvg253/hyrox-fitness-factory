@@ -8,6 +8,7 @@ import {
   finalizarSimulacion,
   guardarTiempoResultado
 } from './actions'
+import { formatInputMaskHHMMSSmmm } from '@/src/utils/time'
 import toast from 'react-hot-toast'
 import {
   Play,
@@ -59,15 +60,10 @@ function getAtletaHeat(atleta: AtletaCarrera): string {
 }
 
 /**
- * Función de formateo en vivo de máscara MM:SS
- * Elimina no numéricos, limita a 4 dígitos y pone los dos puntos automáticamente
+ * Función de formateo en vivo de máscara HH:MM:SS.mmm
  */
 function formatInputMMSS(val: string): string {
-  const digits = val.replace(/\D/g, '').slice(0, 4)
-  if (digits.length <= 2) {
-    return digits
-  }
-  return `${digits.slice(0, 2)}:${digits.slice(2, 4)}`
+  return formatInputMaskHHMMSSmmm(val)
 }
 
 /**
@@ -241,14 +237,14 @@ function AtletaRowItem({
             <input
               ref={inputRef}
               type="text"
-              placeholder="MM:SS"
-              maxLength={5}
+              placeholder="HH:MM:SS.mmm"
+              maxLength={12}
               value={val}
               onChange={handleChange}
               onBlur={handleAutoGuardar}
               onKeyDown={handleKeyDown}
               disabled={!pistaHabilitada || isSaving}
-              className={`w-28 px-3 py-1.5 rounded-xl border text-center font-bold text-sm transition-all focus:outline-none ${
+              className={`w-36 px-3 py-1.5 rounded-xl border text-center font-mono font-bold text-xs transition-all focus:outline-none ${
                 !pistaHabilitada
                   ? 'bg-zinc-900/40 border-zinc-800 text-zinc-600 opacity-60 cursor-not-allowed'
                   : isSaving
@@ -258,7 +254,7 @@ function AtletaRowItem({
               title={
                 !pistaHabilitada
                   ? 'Pista bloqueada: arranca la simulación para habilitar la toma de tiempos'
-                  : 'Escribe MM:SS (se autoguarda al salir o presionar Enter)'
+                  : 'Escribe HH:MM:SS.mmm (se autoguarda al salir o presionar Enter)'
               }
             />
 

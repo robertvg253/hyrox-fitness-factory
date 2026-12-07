@@ -1,9 +1,20 @@
 import type { Metadata } from "next";
-import { Rubik } from "next/font/google";
+import { Rubik, Barlow_Condensed } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/providers/ToastProvider";
 
-const rubik = Rubik({ subsets: ['latin'], variable: '--font-rubik', display: 'swap' });
+const rubik = Rubik({
+  subsets: ["latin"],
+  variable: "--font-rubik",
+  display: "swap",
+});
+
+const barlowCondensed = Barlow_Condensed({
+  subsets: ["latin"],
+  weight: ["700", "800", "900"],
+  variable: "--font-barlow-condensed",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Hyrox Competition Tracker",
@@ -16,8 +27,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className={`${rubik.variable} h-full antialiased`}>
-      <body className={`${rubik.variable} ${rubik.className} antialiased text-white min-h-screen bg-black`}>
+    <html
+      lang="es"
+      className={`${rubik.variable} ${barlowCondensed.variable} h-full antialiased`}
+    >
+      <body
+        className={`${rubik.variable} ${barlowCondensed.variable} ${rubik.className} antialiased text-white min-h-screen bg-[#080808]`}
+      >
         <ToastProvider />
         {children}
       </body>

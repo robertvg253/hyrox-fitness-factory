@@ -261,20 +261,33 @@ export async function autoAsignarHeats(simulacionId: string) {
 }
 
 /**
- * Publicar / Ocultar heats a los atletas (Estado Draft / Liberado)
+ * Publicar / Ocultar heats a los atletas (Única Fuente de Verdad: public.eventos + sync simulaciones)
  */
 export async function liberarHeats(simulacionId: string, liberar: boolean = true) {
   try {
     const supabaseAdmin = getAdminClient()
 
     const { error } = await supabaseAdmin
-      .from('simulaciones')
-      .update({ heats_liberados: liberar })
+      .from('eventos')
+      .update({
+        heats_liberados: liberar,
+        updated_at: new Date().toISOString(),
+      })
       .eq('id', simulacionId)
 
     if (error) throw error
 
+    try {
+      await supabaseAdmin
+        .from('simulaciones')
+        .update({ heats_liberados: liberar })
+        .eq('id', simulacionId)
+    } catch {
+      // Ignorar si no existe en simulaciones
+    }
+
     revalidatePath('/admin/heats')
+    revalidatePath('/admin/eventos')
     revalidatePath('/admin/dashboard')
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/competicion')

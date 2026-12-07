@@ -4,16 +4,10 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import RegistroTiemposCarreraClient, { AtletaCarrera } from './RegistroTiemposCarreraClient'
 import { Timer, ShieldCheck, ArrowLeft, AlertCircle } from 'lucide-react'
+import { formatMsToTime, resolveTiempoMs } from '@/src/utils/time'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
-
-function formatSegundosAMM_SS(totalSec: number | null | undefined): string {
-  if (totalSec === null || totalSec === undefined || totalSec <= 0) return '--:--'
-  const m = Math.floor(totalSec / 60)
-  const s = totalSec % 60
-  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
-}
 
 export default async function CarreraPage() {
   const supabase = await createClient()
@@ -33,13 +27,29 @@ export default async function CarreraPage() {
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   )
 
-  // 3. Obtener simulación activa o más reciente
-  const { data: simulacionReciente } = await supabaseAdmin
-    .from('simulaciones')
-    .select('id, nombre, estado, tabla_liberada, heats_liberados, fecha_creacion')
-    .order('fecha_creacion', { ascending: false })
+  // 3. ÚNICA FUENTE DE VERDAD: Obtener evento activo o más reciente desde public.eventos
+  const { data: eventoReciente } = await supabaseAdmin
+    .from('eventos')
+    .select('id, nombre, tipo, estado, tabla_liberada, heats_liberados, created_at')
+    .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
+
+  const simulacionReciente = eventoReciente
+    ? {
+        id: eventoReciente.id,
+        nombre: eventoReciente.nombre,
+        estado:
+          eventoReciente.estado === 'FINALIZADO'
+            ? 'FINALIZADA'
+            : eventoReciente.estado === 'INSCRIPCIONES_CERRADAS'
+            ? 'EN_CURSO'
+            : 'PENDIENTE',
+        tabla_liberada: Boolean(eventoReciente.tabla_liberada),
+        heats_liberados: Boolean(eventoReciente.heats_liberados),
+        fecha_creacion: eventoReciente.created_at,
+      }
+    : null
 
   // 4. Obtener mapa de categorías de respaldo
   const { data: categoriasData } = await supabaseAdmin
@@ -77,6 +87,7 @@ export default async function CarreraPage() {
       heat_asignado: string | null
       salida_asignada: string | null
       tiempo_resultado_segundos: number | null
+      tiempo_ms: number | null
       categoria_id: string | null
       categoria_nombre: string | null
       partner_nombres: string | null
@@ -85,6 +96,19 @@ export default async function CarreraPage() {
   >()
 
   if (simulacionReciente?.id) {
+    // Consultar también resultados_eventos por si el tiempo fue guardado en milisegundos allí
+    const { data: resultadosEv } = await supabaseAdmin
+      .from('resultados_eventos')
+      .select('usuario_id, tiempo_ms')
+      .eq('evento_id', simulacionReciente.id)
+
+    const resMsMap = new Map<string, number>()
+    resultadosEv?.forEach((r: any) => {
+      if (r.usuario_id && typeof r.tiempo_ms === 'number' && r.tiempo_ms > 0) {
+        resMsMap.set(r.usuario_id, r.tiempo_ms)
+      }
+    })
+
     const { data: participantes, error: partErr } = await supabaseAdmin
       .from('participantes_simulacion')
       .select(`
@@ -131,12 +155,14 @@ export default async function CarreraPage() {
         }
 
         const catNombre = catRel?.nombre || (p.categoria_id ? catMap.get(p.categoria_id) : null) || null
+        const msFromRes = resMsMap.get(p.usuario_id) || p.tiempo_ms || null
 
         partMap.set(p.usuario_id, {
           dorsal: p.dorsal || null,
           heat_asignado: p.heat_asignado,
           salida_asignada: p.salida_asignada,
           tiempo_resultado_segundos: p.tiempo_resultado_segundos,
+          tiempo_ms: resolveTiempoMs(msFromRes, p.tiempo_resultado_segundos),
           categoria_id: p.categoria_id,
           categoria_nombre: catNombre,
           partner_nombres: p.partner_nombres || null,
@@ -146,7 +172,7 @@ export default async function CarreraPage() {
     })
   }
 
-  // 8. Mapear a formato AtletaCarrera con la categoría enriquecida
+  // 8. Mapear a formato AtletaCarrera con la categoría enriquecida y tiempo en HH:MM:SS.mmm
   const atletasCarrera: AtletaCarrera[] = atletasList.map((atleta) => {
     const part = partMap.get(atleta.id)
     const tests = tiemposMap.get(atleta.id) || []
@@ -157,7 +183,8 @@ export default async function CarreraPage() {
         ? part.promedio_previo_segundos
         : promCalculado
 
-    const resultadoSec = part?.tiempo_resultado_segundos ?? null
+    const promMs = resolveTiempoMs(null, promSec)
+    const resultadoMs = part?.tiempo_ms ?? null
 
     return {
       id: atleta.id,
@@ -168,9 +195,9 @@ export default async function CarreraPage() {
       categoriaNombre: part?.categoria_nombre || null,
       heatAsignado: part?.heat_asignado?.trim() ? part.heat_asignado.trim() : 'Sin Heat Asignado',
       promedioSegundos: promSec,
-      promedioMMSS: formatSegundosAMM_SS(promSec),
-      tiempoResultadoSegundos: resultadoSec,
-      tiempoResultadoMMSS: resultadoSec ? formatSegundosAMM_SS(resultadoSec) : null,
+      promedioMMSS: formatMsToTime(promMs),
+      tiempoResultadoSegundos: part?.tiempo_resultado_segundos ?? null,
+      tiempoResultadoMMSS: resultadoMs ? formatMsToTime(resultadoMs) : null,
     }
   })
 
