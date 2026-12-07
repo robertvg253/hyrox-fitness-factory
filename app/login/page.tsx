@@ -178,18 +178,11 @@ export default function LoginPage() {
                 href="/registro"
                 className="w-full h-12 border-2 border-[#080808] bg-white hover:bg-neutral-100 text-[#080808] text-xs font-extrabold uppercase tracking-widest flex items-center justify-center gap-2 transition-colors"
               >
-                <span>¿Nuevo atleta? Regístrate gratis</span>
+                <span>Registrar</span>
                 <ArrowRight className="w-4 h-4 text-[#02A8B3]" />
               </Link>
 
-              <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-                <Link
-                  href="/activacion"
-                  className="font-bold text-neutral-600 hover:text-[#080808] underline underline-offset-4"
-                >
-                  Activar cupo asignado
-                </Link>
-
+              <div className="flex items-center justify-center pt-1 text-xs">
                 <Link
                   href="/admin/login"
                   className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-[11px] text-neutral-500 hover:text-[#080808]"
