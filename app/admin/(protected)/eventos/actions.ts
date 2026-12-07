@@ -15,6 +15,9 @@ import {
   parseTimeToMs,
   formatMsToTime,
   formatHora12h,
+  FechaHoraCaracasParts,
+  buildVenezuelaTimestamp,
+  normalizarFechaEventoVenezuela,
 } from '@/src/utils/time'
 
 function getAdminClient() {
@@ -123,6 +126,7 @@ export interface CrearEventoPayload {
   tipo: TipoEvento
   estado: EstadoEvento
   fecha_evento: string | null
+  fecha_evento_parts?: FechaHoraCaracasParts | null
   modalidades_activas: ModalidadEvento[]
   configuracion_heats?: ConfiguracionHeat[]
   descripcion?: string | null
@@ -171,13 +175,17 @@ export async function crearEventoAction(payload: CrearEventoPayload) {
       payload.configuracion_heats
     )
 
+    const fechaEventoVenezuela = payload.fecha_evento_parts?.fecha
+      ? buildVenezuelaTimestamp(payload.fecha_evento_parts)
+      : normalizarFechaEventoVenezuela(payload.fecha_evento)
+
     const supabaseAdmin = getAdminClient()
 
     const insertData: Record<string, any> = {
       nombre,
       tipo: payload.tipo,
       estado: payload.estado,
-      fecha_evento: payload.fecha_evento || null,
+      fecha_evento: fechaEventoVenezuela,
       modalidades_activas: modalidades,
       configuracion_heats: heatsSanitizados,
       descripcion: payload.descripcion?.trim() || null,
@@ -242,6 +250,7 @@ export interface ActualizarEventoPayload {
   tipo: TipoEvento
   estado: EstadoEvento
   fecha_evento: string | null
+  fecha_evento_parts?: FechaHoraCaracasParts | null
   modalidades_activas: ModalidadEvento[]
   configuracion_heats?: ConfiguracionHeat[]
   descripcion?: string | null
@@ -280,21 +289,25 @@ export async function actualizarEventoAction(payload: ActualizarEventoPayload) {
       }
     }
 
+    const fechaEventoVenezuela = payload.fecha_evento_parts?.fecha
+      ? buildVenezuelaTimestamp(payload.fecha_evento_parts)
+      : normalizarFechaEventoVenezuela(payload.fecha_evento)
+
     const supabaseAdmin = getAdminClient()
 
     const updatePayload: Record<string, any> = {
       nombre,
       tipo: payload.tipo,
       estado: payload.estado,
-      fecha_evento: payload.fecha_evento || null,
+      fecha_evento: fechaEventoVenezuela,
       modalidades_activas: modalidades,
       descripcion: payload.descripcion?.trim() || null,
       ...(Array.isArray(payload.configuracion_heats)
         ? {
-            configuracion_heats: sanitizarConfiguracionHeats(
-              payload.configuracion_heats
-            ),
-          }
+          configuracion_heats: sanitizarConfiguracionHeats(
+            payload.configuracion_heats
+          ),
+        }
         : {}),
       ...(typeof payload.tabla_liberada === 'boolean'
         ? { tabla_liberada: payload.tabla_liberada }
@@ -981,8 +994,8 @@ export async function autoAsignarHeatsPorEventoAction(eventoId: string) {
         typeof t.tiempo_ms === 'number' && t.tiempo_ms > 0
           ? t.tiempo_ms
           : typeof t.tiempo_segundos === 'number' && t.tiempo_segundos > 0
-          ? t.tiempo_segundos * 1000
-          : 0
+            ? t.tiempo_segundos * 1000
+            : 0
       if (ms > 0 && t.usuario_id) {
         const arr = rawTiempos.get(t.usuario_id) || []
         arr.push(ms)

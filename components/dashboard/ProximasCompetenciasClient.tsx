@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useRef, useEffect, useCallback } from 'react'
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
 import {
@@ -13,6 +13,7 @@ import {
   ArrowRight,
   Clock,
   Send,
+  X,
 } from 'lucide-react'
 import {
   Evento,
@@ -36,6 +37,15 @@ interface ProximasCompetenciasClientProps {
   eventosAbiertos: Evento[]
   misInscripcionesMap: Record<string, InscripcionEvento>
   misInvitacionesEnviadasPorEvento?: Record<string, InvitacionDuplaDetalle>
+  companerosPorEvento?: Record<string, AtletaCandidatoDupla[]>
+}
+
+function normalizarTexto(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
 }
 
 interface TarjetaCompetenciaEditorialProps {
@@ -313,32 +323,50 @@ export default function ProximasCompetenciasClient({
   eventosAbiertos,
   misInscripcionesMap,
   misInvitacionesEnviadasPorEvento = {},
+  companerosPorEvento,
 }: ProximasCompetenciasClientProps) {
   const router = useRouter()
 
-  // Estado del Bottom Sheet de Selección / Invitación de Compañero (~65%-75% altura)
+  // Estado del Bottom Sheet en 2 etapas (Etapa 1: 68% sin teclado -> Etapa 2: 94% al enfocar buscador)
+  const [isSheetOpen, setIsSheetOpen] = useState(false)
   const [sheetDupla, setSheetDupla] = useState<{
     evento: Evento
     modalidad: ModalidadDupla
   } | null>(null)
 
   const [busquedaCompanero, setBusquedaCompanero] = useState('')
-  const [candidatos, setCandidatos] = useState<AtletaCandidatoDupla[]>([])
+  const [isSearchFocused, setIsSearchFocused] = useState(false)
+  const [candidatosRemotos, setCandidatosRemotos] = useState<
+    AtletaCandidatoDupla[]
+  >([])
   const [loadingCandidatos, setLoadingCandidatos] = useState(false)
   const [companeroSeleccionado, setCompaneroSeleccionado] =
     useState<AtletaCandidatoDupla | null>(null)
   const [isSendingInvite, setIsSendingInvite] = useState(false)
   const sendLockRef = useRef(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const abrirSheetDupla = useCallback(
     (evento: Evento, modalidad: ModalidadDupla) => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
       setBusquedaCompanero('')
+      setIsSearchFocused(false)
       setCompaneroSeleccionado(null)
-      setCandidatos([])
+      setCandidatosRemotos([])
       setSheetDupla({ evento, modalidad })
+      setIsSheetOpen(true)
     },
     []
   )
+
+  const cerrarSheetDupla = useCallback(() => {
+    if (isSendingInvite) return
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+    searchInputRef.current?.blur()
+    setIsSearchFocused(false)
+    setIsSheetOpen(false)
+  }, [isSendingInvite])
 
   // Escuchar el evento "Invitar a otro compañero" desde BandejaInvitacionesDupla
   useEffect(() => {
@@ -356,9 +384,13 @@ export default function ProximasCompetenciasClient({
     return () => window.removeEventListener('hyrox:abrir-sheet-dupla', handler)
   }, [eventosAbiertos, abrirSheetDupla])
 
-  // Cargar candidatos disponibles cuando el Bottom Sheet está abierto
+  // Fallback remoto solo si no llegaron precargados companerosPorEvento desde el Server Component
+  const tienePrecargaLocal = Boolean(
+    sheetDupla && companerosPorEvento && companerosPorEvento[sheetDupla.evento.id]
+  )
+
   useEffect(() => {
-    if (!sheetDupla) return
+    if (!isSheetOpen || !sheetDupla || tienePrecargaLocal) return
 
     let active = true
     const timerId = setTimeout(async () => {
@@ -368,16 +400,46 @@ export default function ProximasCompetenciasClient({
         busquedaCompanero
       )
       if (active) {
-        setCandidatos(res.success ? res.atletas : [])
+        setCandidatosRemotos(res.success ? res.atletas : [])
         setLoadingCandidatos(false)
       }
-    }, 200)
+    }, 180)
 
     return () => {
       active = false
       clearTimeout(timerId)
     }
-  }, [sheetDupla, busquedaCompanero])
+  }, [isSheetOpen, sheetDupla, busquedaCompanero, tienePrecargaLocal])
+
+  // Filtrado instantáneo insensible a mayúsculas y tildes por nombre o correo
+  const candidatosVisibles = useMemo(() => {
+    if (!sheetDupla) return []
+    const baseList = tienePrecargaLocal
+      ? companerosPorEvento![sheetDupla.evento.id] || []
+      : candidatosRemotos
+
+    const q = normalizarTexto(busquedaCompanero)
+    if (!q) return baseList
+
+    return baseList.filter((atleta) => {
+      const nombreNorm = normalizarTexto(atleta.nombres)
+      const emailNorm = normalizarTexto(atleta.email)
+      return nombreNorm.includes(q) || emailNorm.includes(q)
+    })
+  }, [
+    sheetDupla,
+    tienePrecargaLocal,
+    companerosPorEvento,
+    candidatosRemotos,
+    busquedaCompanero,
+  ])
+
+  const handleSeleccionarCandidato = (atleta: AtletaCandidatoDupla) => {
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+    searchInputRef.current?.blur()
+    setIsSearchFocused(false)
+    setCompaneroSeleccionado(atleta)
+  }
 
   const handleConfirmarEnvioInvitacion = async () => {
     if (!sheetDupla || !companeroSeleccionado || sendLockRef.current || isSendingInvite) {
@@ -399,7 +461,8 @@ export default function ProximasCompetenciasClient({
           `Invitación enviada a ${companeroSeleccionado.nombres} para ${sheetDupla.evento.nombre}. Quedarán inscritos cuando acepte.`,
           { duration: 4000 }
         )
-        setSheetDupla(null)
+        setIsSearchFocused(false)
+        setIsSheetOpen(false)
         router.refresh()
       } else {
         toast.error(res.error || 'No se pudo enviar la invitación.')
@@ -457,13 +520,16 @@ export default function ProximasCompetenciasClient({
       </section>
 
       {/* =====================================================================
-          BOTTOM SHEET DE SELECCIÓN / INVITACIÓN DE COMPAÑERO (~70% ALTURA)
+          BOTTOM SHEET PROGRESIVO EN 2 ETAPAS (68% SIN TECLADO -> 94% AL BUSCAR)
       ===================================================================== */}
       <BottomSheetEditorial
-        isOpen={Boolean(sheetDupla)}
-        onClose={() => !isSendingInvite && setSheetDupla(null)}
+        isOpen={isSheetOpen}
+        onClose={cerrarSheetDupla}
         disabledClose={isSendingInvite}
-        heightClass="h-[70dvh] max-h-[75dvh]"
+        initialHeightRatio={0.68}
+        expandedHeightRatio={0.94}
+        expanded={isSearchFocused && !companeroSeleccionado}
+        bodyScrollable={false}
         eyebrow={
           sheetDupla
             ? `(${MODALIDADES_LABELS[sheetDupla.modalidad]})`
@@ -481,7 +547,7 @@ export default function ProximasCompetenciasClient({
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setSheetDupla(null)}
+              onClick={cerrarSheetDupla}
               disabled={isSendingInvite}
               className="px-5 h-12 border border-white/25 text-white hover:border-white text-xs font-extrabold uppercase tracking-wider cursor-pointer disabled:opacity-40"
             >
@@ -509,21 +575,35 @@ export default function ProximasCompetenciasClient({
           </div>
         }
       >
-        <div className="space-y-4">
-          <p className="text-xs text-neutral-600 leading-relaxed border-l-2 border-[#02D7E5] pl-3">
-            Al enviar la invitación aún no quedas inscrito. Ambos quedarán
-            inscritos en este evento únicamente cuando tu compañero acepte.
-          </p>
+        <div className="flex flex-col flex-1 min-h-0">
+          {/* Banner informativo colapsable al enfocar el buscador para maximizar espacio sobre el teclado */}
+          <div
+            className={`transition-all duration-200 overflow-hidden shrink-0 ${
+              isSearchFocused && !companeroSeleccionado
+                ? 'max-h-0 opacity-0 mb-0'
+                : 'max-h-24 opacity-100 mb-3.5'
+            }`}
+          >
+            <p className="text-xs text-neutral-600 leading-relaxed border-l-2 border-[#02D7E5] pl-3">
+              Al enviar la invitación aún no quedas inscrito. Ambos quedarán
+              inscritos en este evento únicamente cuando tu compañero acepte.
+            </p>
+          </div>
 
           {companeroSeleccionado ? (
-            <div className="p-4 bg-[#080808] text-white flex items-center justify-between gap-3">
-              <div className="min-w-0">
+            <div className="p-4 bg-[#080808] text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0 space-y-1">
                 <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#02D7E5] block">
                   (Compañero Seleccionado)
                 </span>
-                <p className="font-display text-2xl font-bold uppercase leading-none text-white truncate pt-1">
+                <p className="font-display text-2xl font-bold uppercase leading-none text-white truncate">
                   {companeroSeleccionado.nombres}
                 </p>
+                {companeroSeleccionado.email && (
+                  <p className="text-xs text-zinc-400 truncate">
+                    {companeroSeleccionado.email}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -534,42 +614,76 @@ export default function ProximasCompetenciasClient({
               </button>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="relative">
+            <div className="flex flex-col flex-1 min-h-0 gap-3">
+              {/* Input de búsqueda fijo en la parte superior (SIN autoFocus, 16px anti-zoom iOS) */}
+              <div className="relative shrink-0">
                 <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  ref={searchInputRef}
                   type="text"
+                  inputMode="search"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={busquedaCompanero}
                   onChange={(e) => setBusquedaCompanero(e.target.value)}
-                  placeholder="Busca a tu compañero por nombre..."
-                  autoFocus
-                  className="w-full h-13 pl-10 pr-4 bg-neutral-100 border-b-2 border-[#080808] text-base font-semibold text-[#080808] placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-[#02D7E5]"
+                  onFocus={() => {
+                    if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+                    setIsSearchFocused(true)
+                  }}
+                  onBlur={() => {
+                    blurTimerRef.current = setTimeout(() => {
+                      setIsSearchFocused(false)
+                    }, 160)
+                  }}
+                  placeholder="Buscar por nombre o correo..."
+                  className="w-full h-12 pl-10 pr-10 bg-neutral-100 border-b-2 border-[#080808] text-base font-semibold text-[#080808] placeholder:text-neutral-400 focus:outline-none focus:bg-white focus:border-[#02D7E5]"
                 />
+                {busquedaCompanero && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setBusquedaCompanero('')}
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-500 hover:text-[#080808] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
-              <div className="divide-y divide-black/10 border-t border-b border-black/15">
-                {loadingCandidatos ? (
+              {/* Lista de sugerencias scrollable justo debajo del input */}
+              <div className="flex-1 min-h-[160px] overflow-y-auto overscroll-contain divide-y divide-black/10 border-t border-b border-black/15">
+                {loadingCandidatos && !tienePrecargaLocal ? (
                   <div className="py-8 flex items-center justify-center gap-2 text-xs text-neutral-500 font-bold">
                     <Loader2 className="w-4 h-4 animate-spin text-[#080808]" />
                     <span>Buscando atletas disponibles...</span>
                   </div>
-                ) : candidatos.length === 0 ? (
+                ) : candidatosVisibles.length === 0 ? (
                   <div className="py-8 px-3 text-xs text-neutral-500 text-center leading-relaxed">
                     No se encontraron atletas disponibles. Tu compañero debe
                     tener cuenta registrada y no estar inscrito todavía en este
                     evento.
                   </div>
                 ) : (
-                  candidatos.map((atleta) => (
+                  candidatosVisibles.map((atleta) => (
                     <button
                       key={atleta.id}
                       type="button"
-                      onClick={() => setCompaneroSeleccionado(atleta)}
-                      className="w-full py-3.5 px-2 text-left flex items-center justify-between gap-2 hover:bg-neutral-100 transition-colors cursor-pointer"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleSeleccionarCandidato(atleta)}
+                      className="w-full py-3 px-2 text-left flex items-center justify-between gap-2.5 hover:bg-neutral-100 active:bg-neutral-200 transition-colors cursor-pointer"
                     >
-                      <span className="text-base font-bold text-[#080808] truncate">
-                        {atleta.nombres}
-                      </span>
+                      <div className="min-w-0 flex-1">
+                        <span className="text-base font-bold text-[#080808] block truncate leading-tight">
+                          {atleta.nombres}
+                        </span>
+                        {atleta.email && (
+                          <span className="text-xs text-zinc-500 block truncate mt-0.5">
+                            {atleta.email}
+                          </span>
+                        )}
+                      </div>
                       <span className="px-2.5 py-1 bg-[#080808] text-[#02D7E5] text-[10px] font-extrabold uppercase tracking-widest shrink-0">
                         Elegir
                       </span>

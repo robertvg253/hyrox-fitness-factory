@@ -32,18 +32,18 @@ interface BaseEmailLayoutParams {
  *   para impedir que Gmail iOS invierta fondos o haga desaparecer el logo negro.
  */
 export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
-  const outerDarkBg =
-    'background-color:#141416;background-image:linear-gradient(#141416,#141416);'
-  const cardLightGridBg =
-    'background-color:#dcdcdf;background-image:linear-gradient(to right, rgba(255,255,255,0.45) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.45) 1px, transparent 1px), linear-gradient(#dcdcdf, #dcdcdf);background-size:36px 36px, 36px 36px, 100% 100%;border:2px solid #27272a;border-radius:16px;overflow:hidden;'
+  const outerNeutralBg =
+    'background-color:#f4f4f5;background-image:linear-gradient(#f4f4f5,#f4f4f5);'
+  const canvasLightGridBg =
+    'background-color:#dcdcdf;background-image:linear-gradient(to right, rgba(255,255,255,0.45) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.45) 1px, transparent 1px), linear-gradient(#dcdcdf, #dcdcdf);background-size:36px 36px, 36px 36px, 100% 100%;border:none;border-radius:0;'
   const headerLightBg =
     'background-color:#dcdcdf;background-image:linear-gradient(#dcdcdf,#dcdcdf);border-bottom:3px solid #02D7E5;'
   const badgeDarkBg =
     'background-color:#09090b;background-image:linear-gradient(#09090b,#09090b);color:#02D7E5;'
   const bannerCyanBg =
-    'background-color:#02D7E5;background-image:linear-gradient(#02D7E5,#02D7E5);color:#09090b;border:2px solid #09090b;'
+    'background-color:#02D7E5;background-image:linear-gradient(#02D7E5,#02D7E5);color:#09090b;border:none;'
   const ctaDarkBg =
-    'background-color:#09090b;background-image:linear-gradient(#09090b,#09090b);color:#02D7E5;border:2px solid #09090b;'
+    'background-color:#09090b;background-image:linear-gradient(#09090b,#09090b);color:#02D7E5;border:none;'
   const footerDarkBg =
     'background-color:#09090b;background-image:linear-gradient(#09090b,#09090b);color:#e4e4e7;'
 
@@ -63,22 +63,22 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
     }
   </style>
 </head>
-<body style="margin:0;padding:0;${outerDarkBg}font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+<body style="margin:0;padding:0;${outerNeutralBg}font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <!-- Preheader oculto -->
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">
     ${escapeHtml(params.preheader)}
   </div>
 
-  <!-- Contenedor externo oscuro blindado con linear-gradient -->
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${outerDarkBg}width:100%;margin:0;padding:28px 12px;">
+  <!-- Contenedor neutro limpio sin marco oscuro ni padding externo -->
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${outerNeutralBg}width:100%;margin:0;padding:0;border-collapse:collapse;">
     <tr>
-      <td align="center" valign="top">
-        <!-- Tarjeta principal 600px en gris claro #dcdcdf con cuadrícula técnica -->
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;${cardLightGridBg}border-collapse:separate;">
+      <td align="center" valign="top" style="padding:0;margin:0;">
+        <!-- Lienzo único continuo de 600px sin border ni border-radius -->
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;${canvasLightGridBg}border-collapse:collapse;">
 
           <!-- ENCABEZADO LIMPIO SOBRE GRIS CLARO (#dcdcdf) CON BORDE CIAN 3px -->
           <tr>
-            <td style="${headerLightBg}padding:24px 30px 18px 30px;">
+            <td style="${headerLightBg}padding:24px 24px 18px 24px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td align="left" valign="middle">
@@ -90,7 +90,7 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
                     />
                   </td>
                   <td align="right" valign="middle">
-                    <span style="display:inline-block;${badgeDarkBg}font-size:11px;font-weight:900;letter-spacing:2px;text-transform:uppercase;padding:7px 12px;border:1px solid #09090b;">
+                    <span style="display:inline-block;${badgeDarkBg}font-size:11px;font-weight:900;letter-spacing:2px;text-transform:uppercase;padding:7px 12px;">
                       HYROX FACTORY
                     </span>
                   </td>
@@ -101,12 +101,12 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
 
           <!-- TITULAR ESTILO FLYER EN DOS LÍNEAS -->
           <tr>
-            <td style="padding:24px 30px 20px 30px;color:#09090b;">
+            <td style="padding:24px 24px 20px 24px;color:#09090b;">
               <p style="margin:0 0 10px 0;font-size:11px;font-weight:800;letter-spacing:3.2px;text-transform:uppercase;color:#09090b;">
                 ${escapeHtml(params.microTag)}
               </p>
 
-              <h1 style="margin:0;font-family:'Arial Narrow','Impact','Helvetica Neue',Arial,sans-serif;font-size:46px;line-height:0.94;font-weight:900;letter-spacing:-0.5px;text-transform:uppercase;color:#09090b;">
+              <h1 style="margin:0;font-family:'Arial Narrow','Impact','Helvetica Neue',Arial,sans-serif;font-size:44px;line-height:0.94;font-weight:900;letter-spacing:-0.5px;text-transform:uppercase;color:#09090b;">
                 ${escapeHtml(params.headlineLine1)}<br />
                 <span style="color:#02D7E5;text-shadow:1px 1px 0 #09090b,-1px -1px 0 #09090b,1px -1px 0 #09090b,-1px 1px 0 #09090b,0 2px 0 #09090b;">
                   ${escapeHtml(params.headlineLine2Cyan)}
@@ -117,7 +117,7 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
 
           <!-- CINTA DESTACADA (BANNER SÓLIDO CIAN BLINDADO) -->
           <tr>
-            <td style="padding:0 30px;">
+            <td style="padding:0 24px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="${bannerCyanBg}">
                 <tr>
                   <td style="padding:12px 16px;">
@@ -132,7 +132,7 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
 
           <!-- CUERPO DE DETALLES Y BOTÓN CTA -->
           <tr>
-            <td style="padding:26px 30px 32px 30px;color:#18181b;font-size:15px;line-height:1.6;">
+            <td style="padding:24px 24px 32px 24px;color:#18181b;font-size:15px;line-height:1.6;">
               ${params.bodyHtml}
 
               <!-- CTA PRINCIPAL SÓLIDO NEGRO CON TEXTO CIAN BLINDADO -->
@@ -143,7 +143,7 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
                       href="${escapeHtml(params.ctaUrl)}"
                       target="_blank"
                       rel="noopener noreferrer"
-                      style="display:inline-block;${ctaDarkBg}font-size:13px;font-weight:900;letter-spacing:1.8px;text-transform:uppercase;text-decoration:none;padding:15px 28px;border:0;"
+                      style="display:inline-block;${ctaDarkBg}font-size:13px;font-weight:900;letter-spacing:1.8px;text-transform:uppercase;text-decoration:none;padding:15px 24px;border:0;"
                     >
                       ${escapeHtml(params.ctaLabel)} &rarr;
                     </a>
@@ -153,7 +153,7 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
 
               ${
                 params.secondaryNote
-                  ? `<p style="margin:22px 0 0 0;padding-top:16px;border-top:1px solid rgba(9,9,11,0.18);font-size:12px;line-height:1.5;color:#18181b;">
+                  ? `<p style="margin:24px 0 0 0;padding-top:16px;border-top:1px solid rgba(9,9,11,0.18);font-size:12px;line-height:1.5;color:#18181b;word-break:break-word;">
                       ${escapeHtml(params.secondaryNote)}
                     </p>`
                   : ''
@@ -163,7 +163,7 @@ export function renderBaseEmailLayout(params: BaseEmailLayoutParams): string {
 
           <!-- FOOTER OSCURO (#09090b) BLINDADO CON LINEAR-GRADIENT -->
           <tr>
-            <td style="${footerDarkBg}padding:22px 30px;border-top:3px solid #02D7E5;">
+            <td style="${footerDarkBg}padding:24px 24px;border-top:3px solid #02D7E5;">
               <p style="margin:0 0 6px 0;font-size:11px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:#02D7E5;">
                 &copy; 2026 Hyrox &mdash; Fitness Factory
               </p>

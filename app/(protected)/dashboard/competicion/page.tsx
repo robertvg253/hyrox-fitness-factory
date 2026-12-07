@@ -155,6 +155,7 @@ export default async function CompeticionPage({
         eventosAbiertos={datos.eventosAbiertosFuturos}
         misInscripcionesMap={datos.misInscripcionesMap}
         misInvitacionesEnviadasPorEvento={datos.invitacionesEnviadasPorEvento}
+        companerosPorEvento={datos.companerosDisponiblesPorEvento}
       />
 
       {/* =====================================================================

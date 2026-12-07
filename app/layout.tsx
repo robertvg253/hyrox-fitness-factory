@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Rubik, Barlow_Condensed } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/providers/ToastProvider";
@@ -19,6 +19,13 @@ const barlowCondensed = Barlow_Condensed({
 export const metadata: Metadata = {
   title: "Hyrox Competition Tracker",
   description: "Plataforma de Gestión de Competiciones Hyrox",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({

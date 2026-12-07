@@ -45,6 +45,12 @@ export interface ProximaAsignacionPista {
   partnerNombres: string | null
 }
 
+export interface AtletaCompaneroDisponible {
+  id: string
+  nombres: string
+  email: string
+}
+
 export interface DatosPortalAtleta {
   usuario: {
     id: string
@@ -61,6 +67,8 @@ export interface DatosPortalAtleta {
   invitacionesRecibidas: InvitacionDuplaDetalle[]
   invitacionesEnviadas: InvitacionDuplaDetalle[]
   invitacionesEnviadasPorEvento: Record<string, InvitacionDuplaDetalle>
+  /** Compañeros disponibles por evento abierto futuro para selector de duplas en /dashboard/competicion */
+  companerosDisponiblesPorEvento: Record<string, AtletaCompaneroDisponible[]>
   historialCompleto: MarcaHistorialDeportivo[]
   prMs: number
   prFormateado: string
@@ -322,6 +330,52 @@ export async function obtenerDatosPortalAtleta(
     }
   })
 
+  // Compañeros disponibles para selector de duplas en /dashboard/competicion (id, nombres, email)
+  const companerosDisponiblesPorEvento: Record<
+    string,
+    AtletaCompaneroDisponible[]
+  > = {}
+
+  if (eventosAbiertosFuturos.length > 0) {
+    const eventosAbiertosIds = eventosAbiertosFuturos.map((e) => e.id)
+    const [{ data: todosAtletas }, { data: inscritosAbiertos }] =
+      await Promise.all([
+        supabaseAdmin
+          .from('usuarios')
+          .select('id, nombres, email')
+          .ilike('rol', 'atleta')
+          .neq('id', userId)
+          .order('nombres', { ascending: true }),
+        supabaseAdmin
+          .from('inscripciones_eventos')
+          .select('evento_id, usuario_id')
+          .in('evento_id', eventosAbiertosIds),
+      ])
+
+    const inscritosPorEvento = new Map<string, Set<string>>()
+    ;(inscritosAbiertos || []).forEach((row: any) => {
+      if (!row.evento_id || !row.usuario_id) return
+      const set = inscritosPorEvento.get(row.evento_id) || new Set<string>()
+      set.add(row.usuario_id)
+      inscritosPorEvento.set(row.evento_id, set)
+    })
+
+    const atletasValidos: AtletaCompaneroDisponible[] = (todosAtletas || [])
+      .filter((u: any) => Boolean(u.id && u.nombres))
+      .map((u: any) => ({
+        id: u.id as string,
+        nombres: (u.nombres as string).trim(),
+        email: (u.email || '').trim().toLowerCase(),
+      }))
+
+    eventosAbiertosIds.forEach((evId) => {
+      const ocupados = inscritosPorEvento.get(evId) || new Set<string>()
+      companerosDisponiblesPorEvento[evId] = atletasValidos.filter(
+        (a) => !ocupados.has(a.id)
+      )
+    })
+  }
+
   // ============================================================================
   // HISTORIAL DEPORTIVO COMPLETO UNIFICADO (N TESTS + N SIMULACROS)
   // ============================================================================
@@ -467,6 +521,7 @@ export async function obtenerDatosPortalAtleta(
     invitacionesRecibidas,
     invitacionesEnviadas,
     invitacionesEnviadasPorEvento,
+    companerosDisponiblesPorEvento,
     historialCompleto,
     prMs,
     prFormateado: prMs > 0 ? formatMsToTime(prMs) : '--:--:--.---',

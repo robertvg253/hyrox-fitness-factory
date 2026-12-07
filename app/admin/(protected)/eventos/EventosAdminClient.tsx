@@ -43,7 +43,14 @@ import {
 } from './actions'
 import ModalLateralDerecho from '@/components/admin/ModalLateralDerecho'
 import ConfiguradorHeats from '@/components/admin/ConfiguradorHeats'
-import { formatFechaEvento12h } from '@/src/utils/time'
+import SelectorFechaHoraVenezuela from '@/components/admin/SelectorFechaHoraVenezuela'
+import {
+  formatFechaEvento12h,
+  FechaHoraCaracasParts,
+  extractFechaHoraCaracas,
+  buildVenezuelaTimestamp,
+  getDefaultFechaHoraCaracas,
+} from '@/src/utils/time'
 
 export interface AtletaSimpleItem {
   id: string
@@ -113,20 +120,6 @@ function formatFechaLegible(iso: string | null | undefined): string {
   return formatFechaEvento12h(iso, 'Fecha por definir')
 }
 
-function toDatetimeLocalValue(iso: string | null | undefined): string {
-  if (!iso) return ''
-  try {
-    const d = new Date(iso)
-    if (isNaN(d.getTime())) return ''
-    const pad = (n: number) => n.toString().padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-      d.getHours()
-    )}:${pad(d.getMinutes())}`
-  } catch {
-    return ''
-  }
-}
-
 export default function EventosAdminClient({
   eventos,
   inscripcionesPorEvento,
@@ -149,7 +142,9 @@ export default function EventosAdminClient({
   const [nombre, setNombre] = useState('')
   const [tipo, setTipo] = useState<TipoEvento>('SIMULACRO')
   const [estado, setEstado] = useState<EstadoEvento>('INSCRIPCIONES_ABIERTAS')
-  const [fechaEvento, setFechaEvento] = useState('')
+  const [fechaHoraVe, setFechaHoraVe] = useState<FechaHoraCaracasParts>(
+    getDefaultFechaHoraCaracas()
+  )
   const [descripcion, setDescripcion] = useState('')
   const [modalidadesActivas, setModalidadesActivas] = useState<ModalidadEvento[]>([
     'INDIVIDUAL_M',
@@ -172,7 +167,7 @@ export default function EventosAdminClient({
     setNombre('')
     setTipo(tipoInicial)
     setEstado('INSCRIPCIONES_ABIERTAS')
-    setFechaEvento('')
+    setFechaHoraVe(getDefaultFechaHoraCaracas())
     setDescripcion('')
     setModalidadesActivas([
       'INDIVIDUAL_M',
@@ -190,7 +185,7 @@ export default function EventosAdminClient({
     setNombre(ev.nombre)
     setTipo(ev.tipo)
     setEstado(ev.estado)
-    setFechaEvento(toDatetimeLocalValue(ev.fecha_evento))
+    setFechaHoraVe(extractFechaHoraCaracas(ev.fecha_evento))
     setDescripcion(ev.descripcion || '')
     setModalidadesActivas(
       Array.isArray(ev.modalidades_activas) && ev.modalidades_activas.length > 0
@@ -233,7 +228,8 @@ export default function EventosAdminClient({
     submitLockRef.current = true
     setIsSubmitting(true)
 
-    const fechaIso = fechaEvento ? new Date(fechaEvento).toISOString() : null
+    const fechaVenezuelaIso = buildVenezuelaTimestamp(fechaHoraVe)
+    const fechaPartsPayload = fechaHoraVe.fecha ? fechaHoraVe : null
 
     try {
       if (editingEvento) {
@@ -242,7 +238,8 @@ export default function EventosAdminClient({
           nombre: nombre.trim(),
           tipo,
           estado,
-          fecha_evento: fechaIso,
+          fecha_evento: fechaVenezuelaIso,
+          fecha_evento_parts: fechaPartsPayload,
           modalidades_activas: modalidadesActivas,
           configuracion_heats: configuracionHeatsForm,
           descripcion: descripcion.trim() || null,
@@ -260,7 +257,8 @@ export default function EventosAdminClient({
           nombre: nombre.trim(),
           tipo,
           estado,
-          fecha_evento: fechaIso,
+          fecha_evento: fechaVenezuelaIso,
+          fecha_evento_parts: fechaPartsPayload,
           modalidades_activas: modalidadesActivas,
           configuracion_heats: configuracionHeatsForm,
           descripcion: descripcion.trim() || null,
@@ -997,8 +995,8 @@ export default function EventosAdminClient({
             </div>
           </div>
 
-          {/* Nombre y Fecha */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Nombre y Fecha/Hora Venezuela (12h AM/PM) */}
+          <div className="space-y-4">
             <div>
               <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
                 Nombre del Evento *
@@ -1017,17 +1015,10 @@ export default function EventosAdminClient({
               />
             </div>
 
-            <div>
-              <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
-                Fecha y Hora del Evento
-              </label>
-              <input
-                type="datetime-local"
-                value={fechaEvento}
-                onChange={(e) => setFechaEvento(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-[#02D7E5]"
-              />
-            </div>
+            <SelectorFechaHoraVenezuela
+              value={fechaHoraVe}
+              onChange={setFechaHoraVe}
+            />
           </div>
 
           {/* Estado de Inscripciones */}

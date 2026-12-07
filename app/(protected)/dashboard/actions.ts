@@ -231,11 +231,21 @@ export async function inscribirseEnEventoAction(
 export interface AtletaCandidatoDupla {
   id: string
   nombres: string
+  email: string
+}
+
+function normalizarTextoBusqueda(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
 }
 
 /**
  * Busca atletas registrados disponibles para invitar como compañero en un evento.
- * PRIVACIDAD: Solo retorna { id, nombres } — jamás expone correo, cédula ni teléfono.
+ * Retorna { id, nombres, email } para diferenciar atletas con el mismo nombre
+ * dentro del selector de duplas en /dashboard/competicion (jamás cédula ni teléfono).
  */
 export async function buscarAtletasParaDuplaAction(
   eventoId: string,
@@ -255,7 +265,7 @@ export async function buscarAtletasParaDuplaAction(
       return { success: false, atletas: [], error: 'Sesión no autenticada.' }
     }
 
-    const q = (busqueda || '').trim()
+    const q = normalizarTextoBusqueda(busqueda)
     const supabaseAdmin = getAdminClient()
 
     // Obtener usuarios ya inscritos en este evento para excluirlos
@@ -269,19 +279,12 @@ export async function buscarAtletasParaDuplaAction(
     )
     inscritosSet.add(user.id)
 
-    let queryBuilder = supabaseAdmin
+    const { data: usuarios, error } = await supabaseAdmin
       .from('usuarios')
-      .select('id, nombres, rol')
+      .select('id, nombres, email, rol')
       .ilike('rol', 'atleta')
       .neq('id', user.id)
       .order('nombres', { ascending: true })
-      .limit(25)
-
-    if (q.length > 0) {
-      queryBuilder = queryBuilder.ilike('nombres', `%${q}%`)
-    }
-
-    const { data: usuarios, error } = await queryBuilder
 
     if (error) {
       return {
@@ -292,11 +295,18 @@ export async function buscarAtletasParaDuplaAction(
     }
 
     const atletas: AtletaCandidatoDupla[] = (usuarios || [])
-      .filter((u: any) => u.id && u.nombres && !inscritosSet.has(u.id))
-      .slice(0, 15)
+      .filter((u: any) => {
+        if (!u.id || !u.nombres || inscritosSet.has(u.id)) return false
+        if (!q) return true
+        const nombreNorm = normalizarTextoBusqueda(u.nombres)
+        const emailNorm = normalizarTextoBusqueda(u.email || '')
+        return nombreNorm.includes(q) || emailNorm.includes(q)
+      })
+      .slice(0, 30)
       .map((u: any) => ({
         id: u.id,
-        nombres: u.nombres,
+        nombres: (u.nombres || '').trim(),
+        email: (u.email || '').trim().toLowerCase(),
       }))
 
     return { success: true, atletas }

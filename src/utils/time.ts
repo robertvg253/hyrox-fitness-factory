@@ -399,9 +399,153 @@ export function buildHora12h(parts: Hora12hParts): string {
   return `${hNum.toString().padStart(2, '0')}:${mNum.toString().padStart(2, '0')} ${period}`;
 }
 
+// ============================================================================
+// ZONA HORARIA OFICIAL DE VENEZUELA (America/Caracas • UTC-4)
+// ============================================================================
+
+export const VENEZUELA_TIMEZONE = 'America/Caracas';
+export const VENEZUELA_UTC_OFFSET = '-04:00';
+
+export interface FechaHoraCaracasParts {
+  /** Fecha en formato YYYY-MM-DD (o '' si no está definida) */
+  fecha: string;
+  /** Hora en formato 12h ('01'..'12') */
+  hour: string;
+  /** Minutos ('00'..'59') */
+  minute: string;
+  /** Periodo explícito AM / PM */
+  period: 'AM' | 'PM';
+}
+
+export function getDefaultFechaHoraCaracas(): FechaHoraCaracasParts {
+  return {
+    fecha: '',
+    hour: '08',
+    minute: '00',
+    period: 'AM',
+  };
+}
+
+/**
+ * Extrae fecha (YYYY-MM-DD), hora (01-12), minutos (00-59) y AM/PM desde un
+ * timestamp ISO/timestamptz usando explícitamente la zona horaria de Venezuela
+ * (`America/Caracas`, UTC-4), sin depender jamás de la zona del servidor UTC ni del navegador.
+ */
+export function extractFechaHoraCaracas(
+  iso: string | null | undefined
+): FechaHoraCaracasParts {
+  if (!iso) return getDefaultFechaHoraCaracas();
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return getDefaultFechaHoraCaracas();
+
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: VENEZUELA_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+
+    const parts = formatter.formatToParts(d);
+    const get = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value || '';
+
+    const year = get('year');
+    const month = get('month').padStart(2, '0');
+    const day = get('day').padStart(2, '0');
+    let hourNum = parseInt(get('hour'), 10);
+    if (!Number.isFinite(hourNum) || hourNum < 1 || hourNum > 12) {
+      hourNum = 12;
+    }
+    const minute = get('minute').padStart(2, '0');
+    const rawPeriod = get('dayPeriod').toUpperCase();
+    const period: 'AM' | 'PM' = rawPeriod.includes('PM') ? 'PM' : 'AM';
+
+    return {
+      fecha: `${year}-${month}-${day}`,
+      hour: hourNum.toString().padStart(2, '0'),
+      minute,
+      period,
+    };
+  } catch {
+    return getDefaultFechaHoraCaracas();
+  }
+}
+
+/**
+ * Convierte fecha (YYYY-MM-DD) + hora 12h (01-12) + minutos (00-59) + AM/PM
+ * a formato 24h y construye el timestamp ISO 8601 con offset explícito de Venezuela (`-04:00`).
+ * Reglas:
+ *   - 12:xx AM -> 00:xx
+ *   - 01:xx–11:xx AM -> 01:xx–11:xx
+ *   - 12:xx PM -> 12:xx
+ *   - 01:xx–11:xx PM -> 13:xx–23:xx
+ * Ejemplo: 2026-12-20, 04:00 PM -> "2026-12-20T16:00:00-04:00"
+ */
+export function buildVenezuelaTimestamp(
+  parts: FechaHoraCaracasParts | null | undefined
+): string | null {
+  if (!parts || !parts.fecha) return null;
+  const fechaLimpia = parts.fecha.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaLimpia)) return null;
+
+  const h12 = Math.min(12, Math.max(1, parseInt(parts.hour, 10) || 12));
+  const min = Math.min(59, Math.max(0, parseInt(parts.minute, 10) || 0));
+  const period: 'AM' | 'PM' = parts.period === 'PM' ? 'PM' : 'AM';
+
+  let h24 = h12;
+  if (period === 'AM') {
+    h24 = h12 === 12 ? 0 : h12;
+  } else {
+    h24 = h12 === 12 ? 12 : h12 + 12;
+  }
+
+  const hh24 = h24.toString().padStart(2, '0');
+  const mm = min.toString().padStart(2, '0');
+
+  return `${fechaLimpia}T${hh24}:${mm}:00${VENEZUELA_UTC_OFFSET}`;
+}
+
+/**
+ * Normaliza una fecha de evento recibida por servidor asegurando offset de Venezuela (`-04:00`)
+ * cuando viene sin zona horaria explícita.
+ */
+export function normalizarFechaEventoVenezuela(
+  input: string | null | undefined
+): string | null {
+  if (!input) return null;
+  const clean = input.trim();
+  if (!clean) return null;
+
+  // Si ya trae offset explícito (+HH:MM, -HH:MM) o sufijo Z
+  if (/([zZ]|[+-]\d{2}:\d{2})$/.test(clean)) {
+    const parsed = new Date(clean);
+    return isNaN(parsed.getTime()) ? null : clean;
+  }
+
+  // Si viene como YYYY-MM-DDTHH:mm o YYYY-MM-DDTHH:mm:ss sin offset -> asumir Venezuela (-04:00)
+  const matchLocal = clean.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/);
+  if (matchLocal) {
+    const seg = matchLocal[3] || '00';
+    return `${matchLocal[1]}T${matchLocal[2]}:${seg}${VENEZUELA_UTC_OFFSET}`;
+  }
+
+  // Si viene solo fecha YYYY-MM-DD -> 08:00 AM Venezuela
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    return `${clean}T08:00:00${VENEZUELA_UTC_OFFSET}`;
+  }
+
+  const fallbackDate = new Date(clean);
+  return isNaN(fallbackDate.getTime()) ? null : fallbackDate.toISOString();
+}
+
 /**
  * Formatea una fecha ISO de evento mostrando fecha legible y hora en formato 12h (AM/PM)
- * de forma determinística (sin hydration mismatch entre servidor y cliente).
+ * estrictamente en la zona horaria oficial de Venezuela (`America/Caracas`, UTC-4),
+ * de forma 100% determinística entre SSR y cliente.
  */
 export function formatFechaEvento12h(
   iso: string | null | undefined,
@@ -411,6 +555,7 @@ export function formatFechaEvento12h(
   try {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return fallback;
+
     const meses = [
       'Ene',
       'Feb',
@@ -425,17 +570,32 @@ export function formatFechaEvento12h(
       'Nov',
       'Dic',
     ];
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const dia = pad(d.getUTCDate());
-    const mes = meses[d.getUTCMonth()];
-    const anio = d.getUTCFullYear();
 
-    const h24 = d.getUTCHours();
-    const min = d.getUTCMinutes();
-    const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM';
-    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: VENEZUELA_TIMEZONE,
+      year: 'numeric',
+      month: 'numeric',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
 
-    return `${dia} ${mes} ${anio} • ${pad(h12)}:${pad(min)} ${period}`;
+    const parts = formatter.formatToParts(d);
+    const get = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value || '';
+
+    const dia = get('day').padStart(2, '0');
+    const mesIdx = Math.min(11, Math.max(0, (parseInt(get('month'), 10) || 1) - 1));
+    const mes = meses[mesIdx];
+    const anio = get('year');
+    const h12 = (parseInt(get('hour'), 10) || 12).toString().padStart(2, '0');
+    const min = get('minute').padStart(2, '0');
+    const period: 'AM' | 'PM' = get('dayPeriod').toUpperCase().includes('PM')
+      ? 'PM'
+      : 'AM';
+
+    return `${dia} ${mes} ${anio} • ${h12}:${min} ${period}`;
   } catch {
     return fallback;
   }

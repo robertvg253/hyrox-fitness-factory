@@ -67,10 +67,14 @@ import {
   formatInputMaskHHMMSSmmm,
   formatHora12h,
   formatFechaEvento12h,
+  FechaHoraCaracasParts,
+  extractFechaHoraCaracas,
+  buildVenezuelaTimestamp,
 } from '@/src/utils/time'
 import ModalLateralDerecho from '@/components/admin/ModalLateralDerecho'
 import ConfiguradorHeats from '@/components/admin/ConfiguradorHeats'
 import SelectorHora12h from '@/components/admin/SelectorHora12h'
+import SelectorFechaHoraVenezuela from '@/components/admin/SelectorFechaHoraVenezuela'
 import InlineTiempoCell from '@/components/admin/InlineTiempoCell'
 import { useAdminLayout } from '../../components/AdminLayoutContext'
 
@@ -147,20 +151,6 @@ const ESTADOS_CONFIG: {
     badgeClass: 'bg-red-500/15 text-red-300 border-red-500/30',
   },
 ]
-
-function toDatetimeLocalValue(iso: string | null | undefined): string {
-  if (!iso) return ''
-  try {
-    const d = new Date(iso)
-    if (isNaN(d.getTime())) return ''
-    const pad = (n: number) => n.toString().padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(
-      d.getDate()
-    )}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-  } catch {
-    return ''
-  }
-}
 
 /**
  * Fila independiente de toma de tiempos en vivo (HH:MM:SS.mmm -> tiempo_ms)
@@ -707,9 +697,14 @@ export default function EventoWorkspaceClient({
   const [editNombre, setEditNombre] = useState(evento.nombre)
   const [editTipo, setEditTipo] = useState<TipoEvento>(evento.tipo)
   const [editEstado, setEditEstado] = useState<EstadoEvento>(evento.estado)
-  const [editFecha, setEditFecha] = useState(
-    toDatetimeLocalValue(evento.fecha_evento)
-  )
+  const [editFechaHoraVe, setEditFechaHoraVe] =
+    useState<FechaHoraCaracasParts>(() =>
+      extractFechaHoraCaracas(evento.fecha_evento)
+    )
+
+  useEffect(() => {
+    setEditFechaHoraVe(extractFechaHoraCaracas(evento.fecha_evento))
+  }, [evento.fecha_evento])
   const [editDescripcion, setEditDescripcion] = useState(
     evento.descripcion || ''
   )
@@ -1013,7 +1008,8 @@ export default function EventoWorkspaceClient({
         nombre: editNombre.trim(),
         tipo: editTipo,
         estado: editEstado,
-        fecha_evento: editFecha ? new Date(editFecha).toISOString() : null,
+        fecha_evento: buildVenezuelaTimestamp(editFechaHoraVe),
+        fecha_evento_parts: editFechaHoraVe.fecha ? editFechaHoraVe : null,
         modalidades_activas: editModalidades,
         configuracion_heats: heatsConfigLocal,
         descripcion: editDescripcion.trim() || null,
@@ -2900,7 +2896,7 @@ export default function EventoWorkspaceClient({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-4">
             <div>
               <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
                 Nombre del Evento *
@@ -2914,17 +2910,10 @@ export default function EventoWorkspaceClient({
               />
             </div>
 
-            <div>
-              <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
-                Fecha y Hora
-              </label>
-              <input
-                type="datetime-local"
-                value={editFecha}
-                onChange={(e) => setEditFecha(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-[#02D7E5]"
-              />
-            </div>
+            <SelectorFechaHoraVenezuela
+              value={editFechaHoraVe}
+              onChange={setEditFechaHoraVe}
+            />
           </div>
 
           <div>

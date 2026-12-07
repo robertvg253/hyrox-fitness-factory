@@ -55,12 +55,25 @@ export default function BandejaInvitacionesDupla({
 }: BandejaInvitacionesDuplaProps) {
   const router = useRouter()
 
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false)
   const [confirmSheet, setConfirmSheet] = useState<{
     tipo: 'ACEPTAR' | 'RECHAZAR'
     invitacion: InvitacionDuplaDetalle
   } | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const lockRef = useRef(false)
+
+  const abrirConfirmSheet = (
+    tipo: 'ACEPTAR' | 'RECHAZAR',
+    invitacion: InvitacionDuplaDetalle
+  ) => {
+    setConfirmSheet({ tipo, invitacion })
+    setIsConfirmOpen(true)
+  }
+
+  const cerrarConfirmSheet = () => {
+    if (!isProcessing) setIsConfirmOpen(false)
+  }
 
   const recibidasPendientes = recibidas.filter((i) => i.estado === 'PENDIENTE')
   const enviadasVisibles = enviadas.filter((i) => i.estado !== 'CANCELADA')
@@ -80,7 +93,7 @@ export default function BandejaInvitacionesDupla({
             `¡Dupla confirmada con ${invitacion.remitenteNombre} en ${invitacion.eventoNombre}!`,
             { duration: 4000 }
           )
-          setConfirmSheet(null)
+          setIsConfirmOpen(false)
           router.refresh()
         } else {
           toast.error(res.error || 'No se pudo aceptar la invitación.')
@@ -89,7 +102,7 @@ export default function BandejaInvitacionesDupla({
         const res = await rechazarInvitacionDuplaAction(invitacion.id)
         if (res.success) {
           toast.success('Invitación rechazada.')
-          setConfirmSheet(null)
+          setIsConfirmOpen(false)
           router.refresh()
         } else {
           toast.error(res.error || 'No se pudo rechazar la invitación.')
@@ -211,9 +224,7 @@ export default function BandejaInvitacionesDupla({
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
-                        onClick={() =>
-                          setConfirmSheet({ tipo: 'ACEPTAR', invitacion: inv })
-                        }
+                        onClick={() => abrirConfirmSheet('ACEPTAR', inv)}
                         className="h-12 bg-[#080808] hover:bg-neutral-900 text-white text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Check className="w-4 h-4 text-[#02D7E5]" />
@@ -222,9 +233,7 @@ export default function BandejaInvitacionesDupla({
 
                       <button
                         type="button"
-                        onClick={() =>
-                          setConfirmSheet({ tipo: 'RECHAZAR', invitacion: inv })
-                        }
+                        onClick={() => abrirConfirmSheet('RECHAZAR', inv)}
                         className="h-12 border-2 border-[#080808] bg-white hover:bg-neutral-100 text-[#080808] text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
@@ -347,8 +356,8 @@ export default function BandejaInvitacionesDupla({
           BOTTOM SHEET DE CONFIRMACIÓN DE ACEPTAR / RECHAZAR (~45%-50% ALTURA)
       ===================================================================== */}
       <BottomSheetEditorial
-        isOpen={Boolean(confirmSheet)}
-        onClose={() => !isProcessing && setConfirmSheet(null)}
+        isOpen={isConfirmOpen}
+        onClose={cerrarConfirmSheet}
         disabledClose={isProcessing}
         heightClass="min-h-[45dvh] max-h-[52dvh]"
         eyebrow="(Confirmación de Dupla)"
@@ -362,7 +371,7 @@ export default function BandejaInvitacionesDupla({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setConfirmSheet(null)}
+                onClick={cerrarConfirmSheet}
                 disabled={isProcessing}
                 className="px-5 h-12 border border-white/25 text-white hover:border-white text-xs font-extrabold uppercase tracking-wider cursor-pointer disabled:opacity-40"
               >
