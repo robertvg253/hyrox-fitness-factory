@@ -18,6 +18,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import ModalLateralDerecho from '@/components/admin/ModalLateralDerecho'
+import { SexoAtleta } from '@/src/types'
 import { crearAtletaManualAdminAction } from './actions'
 
 export interface MarcaTestAtleta {
@@ -52,6 +53,7 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
   // Estado del Drawer lateral "Nuevo Atleta"
   const [drawerNuevoOpen, setDrawerNuevoOpen] = useState(false)
   const [nombres, setNombres] = useState('')
+  const [sexoNuevo, setSexoNuevo] = useState<SexoAtleta | ''>('')
   const [email, setEmail] = useState('')
   const [cedula, setCedula] = useState('')
   const [telefono, setTelefono] = useState('')
@@ -62,6 +64,7 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
 
   const resetFormNuevo = () => {
     setNombres('')
+    setSexoNuevo('')
     setEmail('')
     setCedula('')
     setTelefono('')
@@ -73,6 +76,11 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
     e.preventDefault()
     if (submitLockRef.current || isSubmitting) return
 
+    if (!sexoNuevo) {
+      toast.error('Selecciona el sexo / categoría competitiva del atleta.')
+      return
+    }
+
     submitLockRef.current = true
     setIsSubmitting(true)
     const toastId = toast.loading('Registrando nuevo atleta...')
@@ -80,6 +88,7 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
     try {
       const res = await crearAtletaManualAdminAction({
         nombres,
+        sexo: sexoNuevo,
         email,
         cedula,
         telefono: telefono || null,
@@ -377,6 +386,36 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
               placeholder="Ej. María Fernanda Gómez"
               className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#02D7E5]"
             />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Sexo / Categoría Competitiva *
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  { value: 'M' as const, label: 'Hombre (M)' },
+                  { value: 'F' as const, label: 'Mujer (F)' },
+                ] as const
+              ).map((opt) => {
+                const active = sexoNuevo === opt.value
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setSexoNuevo(opt.value)}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#02D7E5]/15 border-[#02D7E5] text-[#02D7E5]'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="space-y-1.5">

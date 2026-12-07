@@ -26,6 +26,8 @@ import {
   ModalidadEvento,
   MODALIDADES_EVENTO,
   MODALIDADES_LABELS,
+  SEXO_ATLETA_LABELS,
+  SexoAtleta,
   TipoEvento,
 } from '@/src/types'
 import {
@@ -39,6 +41,7 @@ import { guardarTiempoAtletaManualAdminAction } from '../actions'
 export interface PerfilAtletaAdmin {
   id: string
   nombres: string
+  sexo: SexoAtleta | null
   email: string | null
   cedula: string | null
   telefono: string | null
@@ -312,11 +315,27 @@ export default function AtletaDetalleAdminClient({
             <div className="p-3.5 rounded-2xl bg-zinc-900/60 border border-white/5 space-y-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
                 <Shirt className="w-3 h-3 text-[#02D7E5]" />
-                Talla de Franela
+                Talla / Categoría Competitiva
               </span>
-              <p className="font-bold text-white">
-                {atleta.talla_franela ? `Talla ${atleta.talla_franela}` : 'No definida'}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-bold text-white">
+                  {atleta.talla_franela
+                    ? `Talla ${atleta.talla_franela}`
+                    : 'Sin talla'}
+                </p>
+                <span className="text-zinc-600">•</span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider ${
+                    atleta.sexo
+                      ? 'bg-[#02D7E5]/15 text-[#02D7E5] border border-[#02D7E5]/30'
+                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                  }`}
+                >
+                  {atleta.sexo
+                    ? `${SEXO_ATLETA_LABELS[atleta.sexo]} (${atleta.sexo})`
+                    : 'Sexo sin definir'}
+                </span>
+              </div>
             </div>
           </div>
 

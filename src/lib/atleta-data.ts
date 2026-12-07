@@ -6,7 +6,9 @@ import {
   ModalidadEvento,
   MODALIDADES_EVENTO,
   MODALIDADES_LABELS,
+  SexoAtleta,
 } from '@/src/types'
+import { normalizarSexo } from '@/src/lib/sexo-rules'
 import { formatMsToTime, resolveTiempoMs } from '@/src/utils/time'
 import { InvitacionDuplaDetalle } from '@/components/dashboard/BandejaInvitacionesDupla'
 
@@ -49,12 +51,14 @@ export interface AtletaCompaneroDisponible {
   id: string
   nombres: string
   email: string
+  sexo: SexoAtleta | null
 }
 
 export interface DatosPortalAtleta {
   usuario: {
     id: string
     nombres: string
+    sexo: SexoAtleta | null
     cedula: string | null
     email: string | null
     telefono: string | null
@@ -192,7 +196,7 @@ export async function obtenerDatosPortalAtleta(
   const supabaseAdmin = getAdminClient()
 
   const [
-    { data: usuarioData },
+    usuarioRes,
     { data: eventosData },
     eventosAbiertosFuturos,
     proximaAsignacion,
@@ -204,7 +208,7 @@ export async function obtenerDatosPortalAtleta(
   ] = await Promise.all([
     supabaseAdmin
       .from('usuarios')
-      .select('id, nombres, cedula, email, telefono, talla_franela')
+      .select('id, nombres, sexo, cedula, email, telefono, talla_franela')
       .eq('id', userId)
       .maybeSingle(),
     supabaseAdmin
@@ -239,6 +243,39 @@ export async function obtenerDatosPortalAtleta(
       .or(`remitente_id.eq.${userId},destinatario_id.eq.${userId}`)
       .order('created_at', { ascending: false }),
   ])
+
+  // Fallback seguro si la columna sexo aún no se ha aplicado en BD
+  let usuarioRow: any = usuarioRes.data
+  if (usuarioRes.error && usuarioRes.error.message?.includes('sexo')) {
+    const retryUsr = await supabaseAdmin
+      .from('usuarios')
+      .select('id, nombres, cedula, email, telefono, talla_franela')
+      .eq('id', userId)
+      .maybeSingle()
+    usuarioRow = retryUsr.data
+  }
+
+  let sexoUsuario: SexoAtleta | null = normalizarSexo(usuarioRow?.sexo)
+  if (!sexoUsuario) {
+    try {
+      const { data: authInfo } = await supabaseAdmin.auth.admin.getUserById(userId)
+      sexoUsuario = normalizarSexo(authInfo?.user?.user_metadata?.sexo)
+    } catch {
+      // No crítico
+    }
+  }
+
+  const usuarioNormalizado = usuarioRow
+    ? {
+        id: usuarioRow.id as string,
+        nombres: usuarioRow.nombres as string,
+        sexo: sexoUsuario,
+        cedula: (usuarioRow.cedula as string | null) ?? null,
+        email: (usuarioRow.email as string | null) ?? null,
+        telefono: (usuarioRow.telefono as string | null) ?? null,
+        talla_franela: (usuarioRow.talla_franela as string | null) ?? null,
+      }
+    : null
 
   const todosEventos: Evento[] = (eventosData || []).map((ev: any) => ({
     id: ev.id,
@@ -338,11 +375,11 @@ export async function obtenerDatosPortalAtleta(
 
   if (eventosAbiertosFuturos.length > 0) {
     const eventosAbiertosIds = eventosAbiertosFuturos.map((e) => e.id)
-    const [{ data: todosAtletas }, { data: inscritosAbiertos }] =
+    const [todosAtletasRes, { data: inscritosAbiertos }] =
       await Promise.all([
         supabaseAdmin
           .from('usuarios')
-          .select('id, nombres, email')
+          .select('id, nombres, email, sexo')
           .ilike('rol', 'atleta')
           .neq('id', userId)
           .order('nombres', { ascending: true }),
@@ -352,6 +389,20 @@ export async function obtenerDatosPortalAtleta(
           .in('evento_id', eventosAbiertosIds),
       ])
 
+    let todosAtletas: any[] = todosAtletasRes.data || []
+    if (
+      todosAtletasRes.error &&
+      todosAtletasRes.error.message?.includes('sexo')
+    ) {
+      const retryAtletas = await supabaseAdmin
+        .from('usuarios')
+        .select('id, nombres, email')
+        .ilike('rol', 'atleta')
+        .neq('id', userId)
+        .order('nombres', { ascending: true })
+      todosAtletas = retryAtletas.data || []
+    }
+
     const inscritosPorEvento = new Map<string, Set<string>>()
     ;(inscritosAbiertos || []).forEach((row: any) => {
       if (!row.evento_id || !row.usuario_id) return
@@ -360,12 +411,13 @@ export async function obtenerDatosPortalAtleta(
       inscritosPorEvento.set(row.evento_id, set)
     })
 
-    const atletasValidos: AtletaCompaneroDisponible[] = (todosAtletas || [])
+    const atletasValidos: AtletaCompaneroDisponible[] = todosAtletas
       .filter((u: any) => Boolean(u.id && u.nombres))
       .map((u: any) => ({
         id: u.id as string,
         nombres: (u.nombres as string).trim(),
         email: (u.email || '').trim().toLowerCase(),
+        sexo: normalizarSexo(u.sexo),
       }))
 
     eventosAbiertosIds.forEach((evId) => {
@@ -513,7 +565,7 @@ export async function obtenerDatosPortalAtleta(
     null
 
   return {
-    usuario: usuarioData || null,
+    usuario: usuarioNormalizado,
     todosEventos,
     eventosAbiertosFuturos,
     eventoConRankingReciente,

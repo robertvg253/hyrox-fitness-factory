@@ -3,7 +3,9 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, ExternalLink } from 'lucide-react'
 import LogoutButton from './LogoutButton'
+import SelectorSexoAtletaBanner from '@/components/dashboard/SelectorSexoAtletaBanner'
 import { obtenerDatosPortalAtleta } from '@/src/lib/atleta-data'
+import { SEXO_ATLETA_LABELS } from '@/src/types'
 import { formatFechaEvento12h } from '@/src/utils/time'
 
 export const dynamic = 'force-dynamic'
@@ -25,6 +27,8 @@ export default async function PerfilAtletaPage() {
   const email = datos.usuario?.email || user.email || 'N/A'
   const telefono = datos.usuario?.telefono || 'No registrado'
   const tallaFranela = datos.usuario?.talla_franela || 'N/A'
+  const sexoAtleta = datos.usuario?.sexo || null
+  const sexoLabel = sexoAtleta ? SEXO_ATLETA_LABELS[sexoAtleta] : 'Sin definir'
 
   return (
     <main className="flex flex-col">
@@ -82,6 +86,21 @@ export default async function PerfilAtletaPage() {
               </dd>
             </div>
 
+            <div className="col-span-2 pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+              <dt className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400">
+                Categoría Competitiva
+              </dt>
+              <dd
+                className={`text-xs font-extrabold uppercase tracking-widest px-2.5 py-0.5 ${
+                  sexoAtleta
+                    ? 'bg-[#02D7E5] text-[#080808]'
+                    : 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                }`}
+              >
+                {sexoLabel}
+              </dd>
+            </div>
+
             <div className="col-span-2 pt-2 border-t border-white/10">
               <dt className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400">
                 Correo Electrónico
@@ -102,6 +121,9 @@ export default async function PerfilAtletaPage() {
           </dl>
         </div>
       </section>
+
+      {/* Si el atleta antiguo aún tiene sexo = null, permitir definirlo aquí mismo */}
+      {!sexoAtleta && <SelectorSexoAtletaBanner context="perfil" />}
 
       {/* =====================================================================
           BLOQUE 2: RESUMEN DE MÉTRICAS EN ACENTO #02D7E5

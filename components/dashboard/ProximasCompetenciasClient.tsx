@@ -22,7 +22,13 @@ import {
   ModalidadEvento,
   MODALIDADES_EVENTO,
   MODALIDADES_LABELS,
+  SEXO_ATLETA_LABELS,
+  SexoAtleta,
 } from '@/src/types'
+import {
+  modalidadPermitidaParaSexo,
+  obtenerSexoCompaneroRequerido,
+} from '@/src/lib/sexo-rules'
 import {
   inscribirseEnEventoAction,
   buscarAtletasParaDuplaAction,
@@ -38,6 +44,7 @@ interface ProximasCompetenciasClientProps {
   misInscripcionesMap: Record<string, InscripcionEvento>
   misInvitacionesEnviadasPorEvento?: Record<string, InvitacionDuplaDetalle>
   companerosPorEvento?: Record<string, AtletaCandidatoDupla[]>
+  sexoAtleta: SexoAtleta | null
 }
 
 function normalizarTexto(raw: string): string {
@@ -52,6 +59,7 @@ interface TarjetaCompetenciaEditorialProps {
   evento: Evento
   inscripcionInicial?: InscripcionEvento
   invitacionEnviada?: InvitacionDuplaDetalle
+  sexoAtleta: SexoAtleta | null
   onAbrirSheetDupla: (evento: Evento, modalidad: ModalidadDupla) => void
 }
 
@@ -59,16 +67,24 @@ function TarjetaCompetenciaEditorial({
   evento,
   inscripcionInicial,
   invitacionEnviada,
+  sexoAtleta,
   onAbrirSheetDupla,
 }: TarjetaCompetenciaEditorialProps) {
   const router = useRouter()
 
-  const modalidadesDisponibles = MODALIDADES_EVENTO.filter((m) =>
+  const modalidadesDelEvento = MODALIDADES_EVENTO.filter((m) =>
     Array.isArray(evento.modalidades_activas) &&
     evento.modalidades_activas.length > 0
       ? evento.modalidades_activas.includes(m.code)
       : true
   )
+
+  // Filtrado estricto de modalidades según sexo competitivo del atleta ('M' o 'F')
+  const modalidadesDisponibles = sexoAtleta
+    ? modalidadesDelEvento.filter((m) =>
+        modalidadPermitidaParaSexo(sexoAtleta, m.code)
+      )
+    : []
 
   const [inscripcionActual, setInscripcionActual] = useState<
     InscripcionEvento | undefined
@@ -78,8 +94,21 @@ function TarjetaCompetenciaEditorial({
       inscripcionInicial?.modalidad ||
         modalidadesDisponibles.find((m) => m.tipo === 'individual')?.code ||
         modalidadesDisponibles[0]?.code ||
-        'INDIVIDUAL_M'
+        (sexoAtleta === 'F' ? 'INDIVIDUAL_F' : 'INDIVIDUAL_M')
     )
+
+  useEffect(() => {
+    if (
+      !inscripcionActual &&
+      modalidadesDisponibles.length > 0 &&
+      !modalidadesDisponibles.some((m) => m.code === modalidadSeleccionada)
+    ) {
+      setModalidadSeleccionada(
+        modalidadesDisponibles.find((m) => m.tipo === 'individual')?.code ||
+          modalidadesDisponibles[0].code
+      )
+    }
+  }, [sexoAtleta, inscripcionActual, modalidadesDisponibles, modalidadSeleccionada])
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submitLockRef = useRef<boolean>(false)
@@ -235,8 +264,21 @@ function TarjetaCompetenciaEditorial({
             automáticamente cuando acepte tu invitación.
           </p>
         </div>
+      ) : !sexoAtleta ? (
+        /* ESTADO C0: ATLETA HISTÓRICO SIN SEXO DEFINIDO AÚN */
+        <div className="p-4 bg-neutral-100 border-l-4 border-[#080808] space-y-1.5">
+          <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#080808] block">
+            (Categoría Competitiva Pendiente)
+          </span>
+          <p className="text-xs font-semibold text-neutral-700 leading-relaxed">
+            Selecciona arriba si compites en categoría{' '}
+            <strong className="text-[#080808]">Hombre</strong> o{' '}
+            <strong className="text-[#080808]">Mujer</strong> para habilitar tus
+            modalidades oficiales en este evento.
+          </p>
+        </div>
       ) : (
-        /* ESTADO C: SELECCIÓN DE MODALIDAD (INDIVIDUAL DIRECTA O DUPLA -> BOTTOM SHEET) */
+        /* ESTADO C: SELECCIÓN DE MODALIDAD (FILTRADA ESTRICTAMENTE POR SEXO) */
         <form onSubmit={handleSubmitEvento} className="space-y-4">
           <div className="space-y-2">
             <span className="text-[11px] font-extrabold uppercase tracking-widest text-neutral-500 block">
@@ -324,6 +366,7 @@ export default function ProximasCompetenciasClient({
   misInscripcionesMap,
   misInvitacionesEnviadasPorEvento = {},
   companerosPorEvento,
+  sexoAtleta,
 }: ProximasCompetenciasClientProps) {
   const router = useRouter()
 
@@ -397,7 +440,8 @@ export default function ProximasCompetenciasClient({
       setLoadingCandidatos(true)
       const res = await buscarAtletasParaDuplaAction(
         sheetDupla.evento.id,
-        busquedaCompanero
+        busquedaCompanero,
+        sheetDupla.modalidad
       )
       if (active) {
         setCandidatosRemotos(res.success ? res.atletas : [])
@@ -411,23 +455,32 @@ export default function ProximasCompetenciasClient({
     }
   }, [isSheetOpen, sheetDupla, busquedaCompanero, tienePrecargaLocal])
 
-  // Filtrado instantáneo insensible a mayúsculas y tildes por nombre o correo
+  const sexoCompaneroRequerido = sheetDupla
+    ? obtenerSexoCompaneroRequerido(sexoAtleta, sheetDupla.modalidad)
+    : null
+
+  // Filtrado instantáneo por sexo requerido + búsqueda insensible a mayúsculas y tildes por nombre o correo
   const candidatosVisibles = useMemo(() => {
-    if (!sheetDupla) return []
+    if (!sheetDupla || !sexoCompaneroRequerido) return []
     const baseList = tienePrecargaLocal
       ? companerosPorEvento![sheetDupla.evento.id] || []
       : candidatosRemotos
 
-    const q = normalizarTexto(busquedaCompanero)
-    if (!q) return baseList
+    const compatibles = baseList.filter(
+      (atleta) => atleta.sexo === sexoCompaneroRequerido
+    )
 
-    return baseList.filter((atleta) => {
+    const q = normalizarTexto(busquedaCompanero)
+    if (!q) return compatibles
+
+    return compatibles.filter((atleta) => {
       const nombreNorm = normalizarTexto(atleta.nombres)
       const emailNorm = normalizarTexto(atleta.email)
       return nombreNorm.includes(q) || emailNorm.includes(q)
     })
   }, [
     sheetDupla,
+    sexoCompaneroRequerido,
     tienePrecargaLocal,
     companerosPorEvento,
     candidatosRemotos,
@@ -512,6 +565,7 @@ export default function ProximasCompetenciasClient({
                 evento={ev}
                 inscripcionInicial={misInscripcionesMap[ev.id]}
                 invitacionEnviada={misInvitacionesEnviadasPorEvento[ev.id]}
+                sexoAtleta={sexoAtleta}
                 onAbrirSheetDupla={abrirSheetDupla}
               />
             ))}
@@ -661,9 +715,14 @@ export default function ProximasCompetenciasClient({
                   </div>
                 ) : candidatosVisibles.length === 0 ? (
                   <div className="py-8 px-3 text-xs text-neutral-500 text-center leading-relaxed">
-                    No se encontraron atletas disponibles. Tu compañero debe
-                    tener cuenta registrada y no estar inscrito todavía en este
-                    evento.
+                    No se encontraron atletas disponibles en categoría{' '}
+                    <strong className="text-[#080808]">
+                      {sexoCompaneroRequerido
+                        ? SEXO_ATLETA_LABELS[sexoCompaneroRequerido]
+                        : 'compatible'}
+                    </strong>
+                    . Tu compañero debe tener cuenta registrada, categoría
+                    definida y no estar inscrito todavía en este evento.
                   </div>
                 ) : (
                   candidatosVisibles.map((atleta) => (

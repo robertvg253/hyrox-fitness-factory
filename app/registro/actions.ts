@@ -3,81 +3,15 @@
 import { createClient } from '@/src/utils/supabase/server'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { revalidatePath } from 'next/cache'
-import {
-  Evento,
-  ModalidadEvento,
-  MODALIDADES_EVENTO,
-} from '@/src/types'
+import { SexoAtleta } from '@/src/types'
+import { normalizarSexo } from '@/src/lib/sexo-rules'
 import { enviarCorreoBienvenidaAtleta } from '@/src/lib/notifications'
-
-const VALID_MODALIDADES: ModalidadEvento[] = MODALIDADES_EVENTO.map(
-  (m) => m.code
-)
 
 function getAdminClient() {
   return createAdminClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   )
-}
-
-/**
- * Consulta los eventos con inscripciones abiertas Y fecha futura/actual en public.eventos.
- * Jamás retorna eventos cuya fecha ya pasó.
- */
-export async function obtenerEventosAbiertosRegistro(): Promise<{
-  success: boolean
-  eventos: Evento[]
-  error?: string
-}> {
-  const supabaseAdmin = getAdminClient()
-  const ahoraIso = new Date().toISOString()
-
-  try {
-    const { data, error } = await supabaseAdmin
-      .from('eventos')
-      .select(
-        'id, nombre, tipo, estado, fecha_evento, modalidades_activas, descripcion, ubicacion, tabla_liberada, heats_liberados, created_at'
-      )
-      .eq('estado', 'INSCRIPCIONES_ABIERTAS')
-      .gte('fecha_evento', ahoraIso)
-      .order('fecha_evento', { ascending: true })
-
-    if (error) {
-      console.error('[obtenerEventosAbiertosRegistro] Error:', error)
-      return { success: true, eventos: [] }
-    }
-
-    const ahoraMs = Date.now()
-    const eventos: Evento[] = (data || [])
-      .filter((ev: any) => {
-        if (!ev.fecha_evento) return false
-        const fechaMs = new Date(ev.fecha_evento).getTime()
-        return Number.isFinite(fechaMs) && fechaMs >= ahoraMs
-      })
-      .map((ev: any) => ({
-        id: ev.id,
-        nombre: ev.nombre,
-        tipo: ev.tipo === 'TEST' ? 'TEST' : 'SIMULACRO',
-        estado: ev.estado,
-        fecha_evento: ev.fecha_evento || null,
-        modalidades_activas: Array.isArray(ev.modalidades_activas)
-          ? (ev.modalidades_activas as ModalidadEvento[]).filter((m) =>
-              VALID_MODALIDADES.includes(m)
-            )
-          : VALID_MODALIDADES,
-        descripcion: ev.descripcion || null,
-        ubicacion: ev.ubicacion || null,
-        tabla_liberada: Boolean(ev.tabla_liberada),
-        heats_liberados: Boolean(ev.heats_liberados),
-        created_at: ev.created_at,
-      }))
-
-    return { success: true, eventos }
-  } catch (err: any) {
-    console.error('[obtenerEventosAbiertosRegistro] Excepción:', err)
-    return { success: true, eventos: [] }
-  }
 }
 
 /**
@@ -135,6 +69,7 @@ export async function evaluarDisponibilidadRegistro(params: {
 export interface RegistroAutonomoPayload {
   cedula: string
   nombres: string
+  sexo: SexoAtleta
   email: string
   telefono: string
   tallaFranela: string
@@ -143,18 +78,13 @@ export interface RegistroAutonomoPayload {
   aceptoTerminos: boolean
   /** Campo Honeypot anti-bot (debe llegar siempre vacío) */
   website?: string
-  /** Opcionales (solo modalidades Individuales directas; duplas se invitan desde el panel) */
-  eventoId?: string | null
-  modalidad?: ModalidadEvento | null
 }
 
 /**
  * Server Action Principal: Registro Libre de Atletas verificado mediante OTP de Correo (Supabase Auth).
- * - Exige sesión/verificación OTP previa del correo en auth.users.
- * - Asigna la contraseña elegida y metadata al usuario autenticado.
- * - Inserta perfil en public.usuarios con acepto_terminos = true y acepto_privacidad_at.
- * - Opcionalmente inscribe en public.inscripciones_eventos (solo modalidades individuales en eventos abiertos y futuros).
- * - Dispara webhook BIENVENIDA_ATLETA hacia n8n de forma no bloqueante.
+ * - Dedicado exclusivamente a crear y verificar la cuenta oficial del atleta (sin inscripción a eventos).
+ * - Persiste sexo ('M' | 'F') en user_metadata y en public.usuarios.sexo.
+ * - Dispara el correo general de bienvenida (evento_inscrito: null) vía SMTP.
  */
 export async function registrarAtletaAutonomo(
   payload: RegistroAutonomoPayload
@@ -162,7 +92,6 @@ export async function registrarAtletaAutonomo(
   success: boolean
   error?: string
   email?: string
-  inscritoEnEvento?: boolean
 }> {
   const supabase = await createClient()
   const supabaseAdmin = getAdminClient()
@@ -172,6 +101,7 @@ export async function registrarAtletaAutonomo(
     .toUpperCase()
   const emailAtleta = payload.email.trim().toLowerCase()
   const nombresAtleta = payload.nombres.trim()
+  const sexoValido = normalizarSexo(payload.sexo)
 
   try {
     // 0. Protección Honeypot anti-bot: rechazar silenciosamente sin escribir en BD ni enviar correo
@@ -202,6 +132,13 @@ export async function registrarAtletaAutonomo(
       return {
         success: false,
         error: 'Ingresa tus nombres y apellidos completos.',
+      }
+    }
+
+    if (!sexoValido) {
+      return {
+        success: false,
+        error: 'Selecciona tu categoría competitiva (Hombre o Mujer).',
       }
     }
 
@@ -242,75 +179,7 @@ export async function registrarAtletaAutonomo(
       }
     }
 
-    // 3. Validar evento y modalidad opcionales (solo modalidades individuales; las duplas requieren invitación a compañero)
-    let eventoValido: {
-      id: string
-      nombre: string
-      fecha_evento: string | null
-    } | null = null
-    let modalidadValida: ModalidadEvento | null = null
-
-    if (payload.eventoId && payload.modalidad) {
-      if (!VALID_MODALIDADES.includes(payload.modalidad)) {
-        return {
-          success: false,
-          error: 'La modalidad seleccionada no es válida.',
-        }
-      }
-
-      if (payload.modalidad.startsWith('DUPLA_')) {
-        return {
-          success: false,
-          error:
-            'Las inscripciones en modalidad Dupla requieren enviar invitación a tu compañero desde tu panel de atleta.',
-        }
-      }
-
-      const { data: ev, error: evErr } = await supabaseAdmin
-        .from('eventos')
-        .select('id, nombre, estado, fecha_evento, modalidades_activas')
-        .eq('id', payload.eventoId)
-        .maybeSingle()
-
-      const esFechaFutura =
-        Boolean(ev?.fecha_evento) &&
-        new Date(ev!.fecha_evento).getTime() >= Date.now()
-
-      if (
-        evErr ||
-        !ev ||
-        ev.estado !== 'INSCRIPCIONES_ABIERTAS' ||
-        !esFechaFutura
-      ) {
-        return {
-          success: false,
-          error:
-            'El evento seleccionado ya no tiene inscripciones abiertas o su fecha ya pasó. Puedes omitir este paso y crear tu cuenta.',
-        }
-      }
-
-      const modsActivas: ModalidadEvento[] = Array.isArray(
-        ev.modalidades_activas
-      )
-        ? ev.modalidades_activas
-        : VALID_MODALIDADES
-
-      if (!modsActivas.includes(payload.modalidad)) {
-        return {
-          success: false,
-          error: 'La modalidad elegida no está habilitada para este evento.',
-        }
-      }
-
-      eventoValido = {
-        id: ev.id,
-        nombre: ev.nombre,
-        fecha_evento: ev.fecha_evento || null,
-      }
-      modalidadValida = payload.modalidad
-    }
-
-    // 4. Verificar que la cédula o correo no pertenezcan a otro usuario en public.usuarios
+    // 3. Verificar que la cédula o correo no pertenezcan a otro usuario en public.usuarios
     const { data: userPrevio } = await supabaseAdmin
       .from('usuarios')
       .select('id, email, cedula')
@@ -328,13 +197,14 @@ export async function registrarAtletaAutonomo(
 
     const ahoraIso = new Date().toISOString()
 
-    // 5. Actualizar contraseña y metadata en auth.users para el usuario ya verificado por OTP
+    // 4. Actualizar contraseña y metadata (incluyendo sexo) en auth.users
     const { error: updateAuthErr } =
       await supabaseAdmin.auth.admin.updateUserById(authSessionUser.id, {
         password: payload.password,
         email_confirm: true,
         user_metadata: {
           name: nombresAtleta,
+          sexo: sexoValido,
           fecha_nacimiento: payload.fechaNacimiento,
           talla_franela: payload.tallaFranela,
           telefono: payload.telefono,
@@ -354,11 +224,12 @@ export async function registrarAtletaAutonomo(
       }
     }
 
-    // 6. Insertar/actualizar perfil en public.usuarios con consentimiento explícito
+    // 5. Insertar/actualizar perfil en public.usuarios con sexo y consentimiento explícito
     const usuarioInsertData: Record<string, any> = {
       id: authSessionUser.id,
       nombres: nombresAtleta,
       cedula: cedulaNormalizada,
+      sexo: sexoValido,
       telefono: payload.telefono,
       email: emailAtleta,
       talla_franela: payload.tallaFranela,
@@ -374,14 +245,21 @@ export async function registrarAtletaAutonomo(
     if (
       userInsertErr &&
       (userInsertErr.message?.includes('acepto_privacidad_at') ||
-        userInsertErr.message?.includes('acepto_terminos'))
+        userInsertErr.message?.includes('acepto_terminos') ||
+        userInsertErr.message?.includes('sexo'))
     ) {
       console.warn(
-        '[registrarAtletaAutonomo] Aviso: columnas de privacidad pendientes de migración en BD.'
+        '[registrarAtletaAutonomo] Aviso: columnas nuevas pendientes de migración en BD:',
+        userInsertErr.message
       )
-      delete usuarioInsertData.acepto_privacidad_at
+      if (userInsertErr.message?.includes('acepto_privacidad_at')) {
+        delete usuarioInsertData.acepto_privacidad_at
+      }
       if (userInsertErr.message?.includes('acepto_terminos')) {
         delete usuarioInsertData.acepto_terminos
+      }
+      if (userInsertErr.message?.includes('sexo')) {
+        delete usuarioInsertData.sexo
       }
       const retry = await supabaseAdmin
         .from('usuarios')
@@ -400,58 +278,25 @@ export async function registrarAtletaAutonomo(
       }
     }
 
-    // 7. Inscripción opcional a evento abierto y futuro (solo individual)
-    let inscritoEnEvento = false
-    if (eventoValido && modalidadValida) {
-      const { error: insErr } = await supabaseAdmin
-        .from('inscripciones_eventos')
-        .upsert(
-          {
-            evento_id: eventoValido.id,
-            usuario_id: authSessionUser.id,
-            modalidad: modalidadValida,
-            estado: 'CONFIRMADA',
-          },
-          { onConflict: 'evento_id,usuario_id' }
-        )
-
-      if (insErr) {
-        console.error(
-          '[registrarAtletaAutonomo] Aviso al inscribir en evento opcional:',
-          insErr
-        )
-      } else {
-        inscritoEnEvento = true
-      }
-    }
-
-    // 8. Enviar correo directo de bienvenida vía SMTP (no bloqueante)
+    // 6. Enviar correo general de bienvenida de atleta vía SMTP (siempre evento_inscrito: null)
     await enviarCorreoBienvenidaAtleta({
       atleta: {
         id: authSessionUser.id,
         nombre: nombresAtleta,
         email: emailAtleta,
       },
-      evento_inscrito:
-        inscritoEnEvento && eventoValido && modalidadValida
-          ? {
-              id: eventoValido.id,
-              nombre: eventoValido.nombre,
-              fecha: eventoValido.fecha_evento,
-              modalidad: modalidadValida,
-            }
-          : null,
+      evento_inscrito: null,
     })
 
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/competicion')
+    revalidatePath('/dashboard/perfil')
+    revalidatePath('/dashboard/atletas')
     revalidatePath('/admin/atletas')
-    revalidatePath('/admin/eventos')
 
     return {
       success: true,
       email: emailAtleta,
-      inscritoEnEvento,
     }
   } catch (err: any) {
     console.error('[registrarAtletaAutonomo] Excepción crítica:', err)

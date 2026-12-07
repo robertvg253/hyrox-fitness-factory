@@ -278,6 +278,13 @@ export interface InvitacionDupla {
   created_at: string;
 }
 
+export type SexoAtleta = 'M' | 'F';
+
+export const SEXO_ATLETA_LABELS: Record<SexoAtleta, string> = {
+  M: 'Hombre',
+  F: 'Mujer',
+};
+
 export interface UsuarioConsentimiento {
   acepto_terminos: boolean;
   acepto_privacidad_at?: string | null;

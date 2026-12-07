@@ -8,7 +8,14 @@ import {
   ModalidadDupla,
   ModalidadEvento,
   MODALIDADES_EVENTO,
+  SexoAtleta,
 } from '@/src/types'
+import {
+  normalizarSexo,
+  obtenerSexoCompaneroRequerido,
+  validarModalidadIndividualSexo,
+  validarCompatibilidadDupla,
+} from '@/src/lib/sexo-rules'
 import { enviarCorreoInvitacionDupla } from '@/src/lib/notifications'
 
 const VALID_MODALIDADES: ModalidadEvento[] = MODALIDADES_EVENTO.map(
@@ -31,6 +38,94 @@ function esFechaEventoVigente(fechaIso: string | null | undefined): boolean {
   if (!fechaIso) return false
   const ms = new Date(fechaIso).getTime()
   return Number.isFinite(ms) && ms >= Date.now()
+}
+
+/**
+ * Resuelve el sexo ('M' | 'F' | null) de un usuario consultando public.usuarios.sexo
+ * y usando auth.users.user_metadata.sexo como respaldo.
+ */
+async function obtenerSexoUsuarioAdmin(
+  supabaseAdmin: ReturnType<typeof getAdminClient>,
+  userId: string
+): Promise<SexoAtleta | null> {
+  const { data, error } = await supabaseAdmin
+    .from('usuarios')
+    .select('sexo')
+    .eq('id', userId)
+    .maybeSingle()
+
+  const dbSexo = !error ? normalizarSexo((data as any)?.sexo) : null
+  if (dbSexo) return dbSexo
+
+  try {
+    const { data: authInfo } = await supabaseAdmin.auth.admin.getUserById(userId)
+    return normalizarSexo(authInfo?.user?.user_metadata?.sexo)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Permite a atletas históricos con `sexo = null` definir y guardar su categoría competitiva ('M' | 'F').
+ */
+export async function actualizarSexoAtletaAction(sexo: SexoAtleta): Promise<{
+  success: boolean
+  sexo?: SexoAtleta
+  error?: string
+}> {
+  try {
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+
+    if (!user) {
+      return { success: false, error: 'Debes iniciar sesión para actualizar tu categoría.' }
+    }
+
+    const sexoValido = normalizarSexo(sexo)
+    if (!sexoValido) {
+      return { success: false, error: 'Categoría competitiva inválida. Selecciona Hombre o Mujer.' }
+    }
+
+    const supabaseAdmin = getAdminClient()
+
+    // 1. Guardar en auth.users user_metadata preservando los campos previos
+    const currentMeta = (user.user_metadata || {}) as Record<string, any>
+    await supabaseAdmin.auth.admin.updateUserById(user.id, {
+      user_metadata: {
+        ...currentMeta,
+        sexo: sexoValido,
+      },
+    })
+
+    // 2. Guardar en public.usuarios.sexo
+    const { error: updErr } = await supabaseAdmin
+      .from('usuarios')
+      .update({ sexo: sexoValido })
+      .eq('id', user.id)
+
+    if (updErr && !updErr.message?.includes('sexo')) {
+      return {
+        success: false,
+        error: 'No se pudo guardar tu categoría competitiva: ' + updErr.message,
+      }
+    }
+
+    revalidatePath('/dashboard')
+    revalidatePath('/dashboard/perfil')
+    revalidatePath('/dashboard/competicion')
+    revalidatePath('/admin/atletas')
+    revalidatePath(`/admin/atletas/${user.id}`)
+
+    return { success: true, sexo: sexoValido }
+  } catch (err: any) {
+    console.error('[actualizarSexoAtletaAction] Excepción:', err)
+    return {
+      success: false,
+      error: err.message || 'Error inesperado al guardar tu categoría.',
+    }
+  }
 }
 
 export async function obtenerEstadoAtleta() {
@@ -98,6 +193,19 @@ export async function inscribirseEnEventoAction(
     }
 
     const supabaseAdmin = getAdminClient()
+
+    // 0. Blindaje estricto de categoría competitiva (sexo del atleta vs modalidad)
+    const sexoAtleta = await obtenerSexoUsuarioAdmin(supabaseAdmin, user.id)
+    const validacionSexo = validarModalidadIndividualSexo(
+      sexoAtleta,
+      payload.modalidad
+    )
+    if (!validacionSexo.valid) {
+      return {
+        success: false,
+        error: validacionSexo.error,
+      }
+    }
 
     // 1. Verificar evento abierto y con fecha vigente (>= ahora)
     const { data: evento, error: evError } = await supabaseAdmin
@@ -232,6 +340,7 @@ export interface AtletaCandidatoDupla {
   id: string
   nombres: string
   email: string
+  sexo: SexoAtleta | null
 }
 
 function normalizarTextoBusqueda(raw: string): string {
@@ -244,12 +353,14 @@ function normalizarTextoBusqueda(raw: string): string {
 
 /**
  * Busca atletas registrados disponibles para invitar como compañero en un evento.
- * Retorna { id, nombres, email } para diferenciar atletas con el mismo nombre
- * dentro del selector de duplas en /dashboard/competicion (jamás cédula ni teléfono).
+ * - Retorna { id, nombres, email, sexo } para diferenciar atletas con el mismo nombre.
+ * - Filtra estrictamente por sexo compatible cuando se indica modalidad:
+ *   DUPLA_M -> 'M', DUPLA_F -> 'F', DUPLA_MIXTA -> sexo opuesto al remitente.
  */
 export async function buscarAtletasParaDuplaAction(
   eventoId: string,
-  busqueda: string
+  busqueda: string,
+  modalidad?: ModalidadDupla
 ): Promise<{
   success: boolean
   atletas: AtletaCandidatoDupla[]
@@ -268,6 +379,16 @@ export async function buscarAtletasParaDuplaAction(
     const q = normalizarTextoBusqueda(busqueda)
     const supabaseAdmin = getAdminClient()
 
+    // Determinar sexo requerido del compañero si se especificó modalidad
+    let sexoRequerido: SexoAtleta | null = null
+    if (modalidad && VALID_MODALIDADES_DUPLA.includes(modalidad)) {
+      const sexoRemitente = await obtenerSexoUsuarioAdmin(supabaseAdmin, user.id)
+      sexoRequerido = obtenerSexoCompaneroRequerido(sexoRemitente, modalidad)
+      if (!sexoRequerido) {
+        return { success: true, atletas: [] }
+      }
+    }
+
     // Obtener usuarios ya inscritos en este evento para excluirlos
     const { data: inscritosEv } = await supabaseAdmin
       .from('inscripciones_eventos')
@@ -279,14 +400,24 @@ export async function buscarAtletasParaDuplaAction(
     )
     inscritosSet.add(user.id)
 
-    const { data: usuarios, error } = await supabaseAdmin
+    let usuariosRes = await supabaseAdmin
       .from('usuarios')
-      .select('id, nombres, email, rol')
+      .select('id, nombres, email, sexo, rol')
       .ilike('rol', 'atleta')
       .neq('id', user.id)
       .order('nombres', { ascending: true })
 
-    if (error) {
+    if (usuariosRes.error && usuariosRes.error.message?.includes('sexo')) {
+      const retry = await supabaseAdmin
+        .from('usuarios')
+        .select('id, nombres, email, rol')
+        .ilike('rol', 'atleta')
+        .neq('id', user.id)
+        .order('nombres', { ascending: true })
+      usuariosRes = retry as any
+    }
+
+    if (usuariosRes.error) {
       return {
         success: false,
         atletas: [],
@@ -294,9 +425,11 @@ export async function buscarAtletasParaDuplaAction(
       }
     }
 
-    const atletas: AtletaCandidatoDupla[] = (usuarios || [])
+    const atletas: AtletaCandidatoDupla[] = (usuariosRes.data || [])
       .filter((u: any) => {
         if (!u.id || !u.nombres || inscritosSet.has(u.id)) return false
+        const uSexo = normalizarSexo(u.sexo)
+        if (sexoRequerido && uSexo !== sexoRequerido) return false
         if (!q) return true
         const nombreNorm = normalizarTextoBusqueda(u.nombres)
         const emailNorm = normalizarTextoBusqueda(u.email || '')
@@ -307,6 +440,7 @@ export async function buscarAtletasParaDuplaAction(
         id: u.id,
         nombres: (u.nombres || '').trim(),
         email: (u.email || '').trim().toLowerCase(),
+        sexo: normalizarSexo(u.sexo),
       }))
 
     return { success: true, atletas }
@@ -409,6 +543,23 @@ export async function enviarInvitacionDuplaAction(payload: {
       return {
         success: false,
         error: 'No se encontró el perfil del atleta seleccionado.',
+      }
+    }
+
+    // 2.5 Validación cruzada estricta de Sexo / Categoría Competitiva
+    const [sexoRemitente, sexoDestinatario] = await Promise.all([
+      obtenerSexoUsuarioAdmin(supabaseAdmin, user.id),
+      obtenerSexoUsuarioAdmin(supabaseAdmin, payload.destinatarioId),
+    ])
+    const compatibilidad = validarCompatibilidadDupla(
+      sexoRemitente,
+      sexoDestinatario,
+      payload.modalidad
+    )
+    if (!compatibilidad.valid) {
+      return {
+        success: false,
+        error: compatibilidad.error,
       }
     }
 
@@ -614,6 +765,23 @@ export async function aceptarInvitacionDuplaAction(
         error: soyYo
           ? 'Ya estás inscrito en este evento.'
           : 'Tu compañero ya se inscribió en este evento con otra modalidad o dupla.',
+      }
+    }
+
+    // 3.5 Validación cruzada estricta de Sexo / Categoría Competitiva antes de confirmar la dupla
+    const [sexoRemitente, sexoDestinatario] = await Promise.all([
+      obtenerSexoUsuarioAdmin(supabaseAdmin, inv.remitente_id),
+      obtenerSexoUsuarioAdmin(supabaseAdmin, inv.destinatario_id),
+    ])
+    const compatibilidad = validarCompatibilidadDupla(
+      sexoRemitente,
+      sexoDestinatario,
+      inv.modalidad as ModalidadDupla
+    )
+    if (!compatibilidad.valid) {
+      return {
+        success: false,
+        error: compatibilidad.error,
       }
     }
 

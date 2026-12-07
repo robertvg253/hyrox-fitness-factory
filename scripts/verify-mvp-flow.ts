@@ -2,9 +2,9 @@
  * Script de Verificación Automatizada End-to-End (MVP Hyrox Fitness Factory)
  * Ejecución: npx tsx scripts/verify-mvp-flow.ts
  *
- * Valida las 5 reglas críticas de negocio directamente contra Supabase y las
- * funciones de producción (src/lib/atleta-data.ts), garantizando limpieza total
- * en bloque try ... finally para no dejar datos basura en la base de datos.
+ * Valida las reglas críticas de negocio directamente contra Supabase y las
+ * funciones de producción (src/lib/atleta-data.ts y src/lib/sexo-rules.ts),
+ * garantizando limpieza total en bloque try ... finally para no dejar datos basura.
  */
 
 import fs from 'node:fs'
@@ -15,6 +15,14 @@ import {
   obtenerEventosAbiertosFuturos,
   obtenerProximaAsignacionPista,
 } from '../src/lib/atleta-data'
+import {
+  filtrarModalidadesPorSexo,
+  obtenerSexoCompaneroRequerido,
+  validarModalidadIndividualSexo,
+  validarCompatibilidadDupla,
+  normalizarSexo,
+} from '../src/lib/sexo-rules'
+import type { ModalidadEvento } from '../src/types'
 
 // ============================================================================
 // 1. CARGA SINCRÓNICA DE .env.local
@@ -124,8 +132,9 @@ async function main() {
 
   let atleta1Id = ''
   let atleta2Id = ''
-  const atleta1Nombre = `Atleta E2E Uno ${runId.slice(-4)}`
-  const atleta2Nombre = `Atleta E2E Dos ${runId.slice(-4)}`
+  const atleta1Nombre = `Atleta E2E Hombre ${runId.slice(-4)}`
+  const atleta2Nombre = `Atleta E2E Mujer ${runId.slice(-4)}`
+  let columnaSexoEnDb = true
 
   let pastEventId = ''
   let futureTomorrowEventId = ''
@@ -138,12 +147,12 @@ async function main() {
 
   try {
     // -------------------------------------------------------------------------
-    // TEST 1: Registro Libre y Consentimiento
+    // TEST 1: Registro Libre, Consentimiento y Categoría Competitiva (M / F)
     // -------------------------------------------------------------------------
     const t1Ok = await executeTest(
       reports,
       'TEST 1',
-      'Registro Libre y Consentimiento (Estado En Cero)',
+      'Registro Libre, Consentimiento y Sexo (M / F — Estado En Cero)',
       async () => {
         const email1 = `test_atleta_1_${runId}@hyrox-test.local`
         const email2 = `test_atleta_2_${runId}@hyrox-test.local`
@@ -151,7 +160,7 @@ async function main() {
         const cedula2 = `VE2E2${runId.slice(-6)}`
         const ahoraIso = new Date().toISOString()
 
-        // Crear Atleta 1 en auth.users
+        // Crear Atleta 1 (Hombre 'M') en auth.users
         const { data: auth1, error: authErr1 } =
           await supabaseAdmin.auth.admin.createUser({
             email: email1,
@@ -159,6 +168,7 @@ async function main() {
             email_confirm: true,
             user_metadata: {
               name: atleta1Nombre,
+              sexo: 'M',
               acepto_terminos: true,
               acepto_privacidad_at: ahoraIso,
             },
@@ -167,7 +177,7 @@ async function main() {
         atleta1Id = auth1.user.id
         createdAuthUserIds.push(atleta1Id)
 
-        // Crear Atleta 2 en auth.users
+        // Crear Atleta 2 (Mujer 'F') en auth.users
         const { data: auth2, error: authErr2 } =
           await supabaseAdmin.auth.admin.createUser({
             email: email2,
@@ -175,6 +185,7 @@ async function main() {
             email_confirm: true,
             user_metadata: {
               name: atleta2Nombre,
+              sexo: 'F',
               acepto_terminos: true,
               acepto_privacidad_at: ahoraIso,
             },
@@ -183,47 +194,81 @@ async function main() {
         atleta2Id = auth2.user.id
         createdAuthUserIds.push(atleta2Id)
 
-        // Upsert perfiles en public.usuarios con acepto_terminos y acepto_privacidad_at
-        const { error: upsertErr } = await supabaseAdmin
+        // Upsert perfiles en public.usuarios incluyendo sexo ('M' y 'F')
+        const rowsUsuarios: Record<string, any>[] = [
+          {
+            id: atleta1Id,
+            nombres: atleta1Nombre,
+            sexo: 'M',
+            cedula: cedula1,
+            email: email1,
+            telefono: '+584120000001',
+            talla_franela: 'M',
+            rol: 'atleta',
+            acepto_terminos: true,
+            acepto_privacidad_at: ahoraIso,
+          },
+          {
+            id: atleta2Id,
+            nombres: atleta2Nombre,
+            sexo: 'F',
+            cedula: cedula2,
+            email: email2,
+            telefono: '+584120000002',
+            talla_franela: 'S',
+            rol: 'atleta',
+            acepto_terminos: true,
+            acepto_privacidad_at: ahoraIso,
+          },
+        ]
+
+        let { error: upsertErr } = await supabaseAdmin
           .from('usuarios')
-          .upsert([
-            {
-              id: atleta1Id,
-              nombres: atleta1Nombre,
-              cedula: cedula1,
-              email: email1,
-              telefono: '+584120000001',
-              talla_franela: 'M',
-              rol: 'atleta',
-              acepto_terminos: true,
-              acepto_privacidad_at: ahoraIso,
-            },
-            {
-              id: atleta2Id,
-              nombres: atleta2Nombre,
-              cedula: cedula2,
-              email: email2,
-              telefono: '+584120000002',
-              talla_franela: 'S',
-              rol: 'atleta',
-              acepto_terminos: true,
-              acepto_privacidad_at: ahoraIso,
-            },
-          ])
+          .upsert(rowsUsuarios)
+
+        if (upsertErr && upsertErr.message?.includes('sexo')) {
+          columnaSexoEnDb = false
+          rowsUsuarios.forEach((r) => delete r.sexo)
+          const retry = await supabaseAdmin.from('usuarios').upsert(rowsUsuarios)
+          upsertErr = retry.error
+        }
+
         assert(!upsertErr, `Error insertando perfiles en public.usuarios: ${upsertErr?.message}`)
 
-        // Verificar consentimiento guardado en BD
+        // Verificar consentimiento y sexo guardados
+        const selectCols = columnaSexoEnDb
+          ? 'id, rol, sexo, acepto_terminos, acepto_privacidad_at'
+          : 'id, rol, acepto_terminos, acepto_privacidad_at'
+
         const { data: perfiles, error: perfErr } = await supabaseAdmin
           .from('usuarios')
-          .select('id, rol, acepto_terminos, acepto_privacidad_at')
+          .select(selectCols)
           .in('id', [atleta1Id, atleta2Id])
 
         assert(!perfErr && perfiles?.length === 2, 'No se recuperaron los 2 perfiles creados.')
-        for (const p of perfiles) {
+        for (const p of perfiles as any[]) {
           assert(p.acepto_terminos === true, `Atleta ${p.id} no tiene acepto_terminos=true.`)
           assert(
             Boolean(p.acepto_privacidad_at),
             `Atleta ${p.id} no tiene timestamp acepto_privacidad_at.`
+          )
+        }
+
+        if (columnaSexoEnDb) {
+          const p1 = (perfiles as any[]).find((p) => p.id === atleta1Id)
+          const p2 = (perfiles as any[]).find((p) => p.id === atleta2Id)
+          assert(normalizarSexo(p1?.sexo) === 'M', 'Atleta 1 no guardó sexo=M en public.usuarios.')
+          assert(normalizarSexo(p2?.sexo) === 'F', 'Atleta 2 no guardó sexo=F en public.usuarios.')
+        } else {
+          // Respaldo: validar sexo en auth user_metadata mientras se aplica la migración SQL en Supabase
+          const [u1, u2] = await Promise.all([
+            supabaseAdmin.auth.admin.getUserById(atleta1Id),
+            supabaseAdmin.auth.admin.getUserById(atleta2Id),
+          ])
+          assert(
+            normalizarSexo(u1.data.user?.user_metadata?.sexo) === 'M' &&
+              normalizarSexo(u2.data.user?.user_metadata?.sexo) === 'F',
+            'user_metadata.sexo no se guardó correctamente en auth.users.'
           )
         }
 
@@ -242,7 +287,9 @@ async function main() {
         assert((insCount ?? 0) === 0, `Se esperaban 0 inscripciones iniciales, se hallaron ${insCount}.`)
         assert((resCount ?? 0) === 0, `Se esperaban 0 resultados iniciales, se hallaron ${resCount}.`)
 
-        return `2 atletas temporales activos en cero (acepto_terminos=true, 0 inscripciones, 0 resultados).`
+        return columnaSexoEnDb
+          ? `2 atletas temporales activos en cero con sexo='M'/'F' en public.usuarios y acepto_terminos=true.`
+          : `2 atletas activos en cero (sexo='M'/'F' verificado en auth.user_metadata; pendiente aplicar migración SQL 20261207000000_sexo_categoria_atletas.sql en Supabase).`
       }
     )
 
@@ -260,7 +307,7 @@ async function main() {
       async () => {
         const yesterdayIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
         const tomorrowIso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-        const modalidadesOficiales = [
+        const modalidadesOficiales: ModalidadEvento[] = [
           'INDIVIDUAL_M',
           'INDIVIDUAL_F',
           'DUPLA_M',
@@ -324,14 +371,55 @@ async function main() {
     }
 
     // -------------------------------------------------------------------------
-    // TEST 3: Flujo de Duplas — Rechazo
+    // TEST 3: Reglas de Sexo en Modalidades/Duplas + Flujo de Rechazo
     // -------------------------------------------------------------------------
     await executeTest(
       reports,
       'TEST 3',
-      'Flujo de Duplas — Invitación Pendiente y Rechazo',
+      'Integridad de Categorías por Sexo + Rechazo de Invitación Dupla',
       async () => {
-        // 1. Crear invitación PENDIENTE Atleta 1 -> Atleta 2
+        const todasModalidades: ModalidadEvento[] = [
+          'INDIVIDUAL_M',
+          'INDIVIDUAL_F',
+          'DUPLA_M',
+          'DUPLA_F',
+          'DUPLA_MIXTA',
+        ]
+
+        // 1. Validar filtrado estricto de modalidades por sexo
+        const modsM = filtrarModalidadesPorSexo(todasModalidades, 'M')
+        const modsF = filtrarModalidadesPorSexo(todasModalidades, 'F')
+        assert(
+          JSON.stringify(modsM) === JSON.stringify(['INDIVIDUAL_M', 'DUPLA_M', 'DUPLA_MIXTA']),
+          `Modalidades para M incorrectas: ${JSON.stringify(modsM)}`
+        )
+        assert(
+          JSON.stringify(modsF) === JSON.stringify(['INDIVIDUAL_F', 'DUPLA_F', 'DUPLA_MIXTA']),
+          `Modalidades para F incorrectas: ${JSON.stringify(modsF)}`
+        )
+
+        // 2. Validar rechazo en modalidades individuales incompatibles
+        assert(!validarModalidadIndividualSexo('M', 'INDIVIDUAL_F').valid, 'M no debe poder inscribirse en INDIVIDUAL_F.')
+        assert(!validarModalidadIndividualSexo('F', 'INDIVIDUAL_M').valid, 'F no debe poder inscribirse en INDIVIDUAL_M.')
+        assert(validarModalidadIndividualSexo('M', 'INDIVIDUAL_M').valid, 'M debe poder inscribirse en INDIVIDUAL_M.')
+        assert(validarModalidadIndividualSexo('F', 'INDIVIDUAL_F').valid, 'F debe poder inscribirse en INDIVIDUAL_F.')
+
+        // 3. Validar reglas cruzadas de Duplas (aceptar M+F en MIXTA, rechazar incompatibles)
+        assert(obtenerSexoCompaneroRequerido('M', 'DUPLA_M') === 'M', 'DUPLA_M debe requerir M.')
+        assert(obtenerSexoCompaneroRequerido('F', 'DUPLA_F') === 'F', 'DUPLA_F debe requerir F.')
+        assert(obtenerSexoCompaneroRequerido('M', 'DUPLA_MIXTA') === 'F', 'DUPLA_MIXTA para M debe requerir F.')
+        assert(obtenerSexoCompaneroRequerido('F', 'DUPLA_MIXTA') === 'M', 'DUPLA_MIXTA para F debe requerir M.')
+
+        assert(validarCompatibilidadDupla('M', 'F', 'DUPLA_MIXTA').valid, 'DUPLA_MIXTA debe permitir M + F.')
+        assert(validarCompatibilidadDupla('F', 'M', 'DUPLA_MIXTA').valid, 'DUPLA_MIXTA debe permitir F + M.')
+        assert(!validarCompatibilidadDupla('M', 'M', 'DUPLA_MIXTA').valid, 'DUPLA_MIXTA debe rechazar M + M.')
+        assert(!validarCompatibilidadDupla('F', 'F', 'DUPLA_MIXTA').valid, 'DUPLA_MIXTA debe rechazar F + F.')
+        assert(!validarCompatibilidadDupla('M', 'F', 'DUPLA_M').valid, 'DUPLA_M debe rechazar M + F.')
+        assert(!validarCompatibilidadDupla('F', 'M', 'DUPLA_F').valid, 'DUPLA_F debe rechazar F + M.')
+        assert(validarCompatibilidadDupla('M', 'M', 'DUPLA_M').valid, 'DUPLA_M debe permitir M + M.')
+        assert(validarCompatibilidadDupla('F', 'F', 'DUPLA_F').valid, 'DUPLA_F debe permitir F + F.')
+
+        // 4. Crear invitación PENDIENTE Atleta 1 ('M') -> Atleta 2 ('F') en DUPLA_MIXTA
         const { data: inv, error: invErr } = await supabaseAdmin
           .from('invitaciones_duplas')
           .insert({
@@ -346,7 +434,7 @@ async function main() {
         assert(!invErr && inv?.id, `Error creando invitación pendiente: ${invErr?.message}`)
         assert(inv.estado === 'PENDIENTE', `Estado inicial esperado PENDIENTE, recibido ${inv.estado}`)
 
-        // 2. Verificar que NINGUNO fue inscrito todavía en inscripciones_eventos
+        // 5. Verificar que NINGUNO fue inscrito todavía en inscripciones_eventos
         const { count: preCount } = await supabaseAdmin
           .from('inscripciones_eventos')
           .select('id', { count: 'exact', head: true })
@@ -357,7 +445,7 @@ async function main() {
           `Regla violada: se crearon ${preCount} inscripciones antes de aceptar la invitación.`
         )
 
-        // 3. Atleta 2 rechaza la invitación
+        // 6. Atleta 2 rechaza la invitación
         const { data: rejected, error: rejErr } = await supabaseAdmin
           .from('invitaciones_duplas')
           .update({ estado: 'RECHAZADA' })
@@ -368,7 +456,7 @@ async function main() {
           .single()
         assert(!rejErr && rejected?.estado === 'RECHAZADA', `Error rechazando invitación: ${rejErr?.message}`)
 
-        // 4. Validar que sigue habiendo 0 inscripciones y 0 invitaciones PENDIENTES del remitente
+        // 7. Validar 0 inscripciones y 0 invitaciones PENDIENTES del remitente
         const [{ count: postInsCount }, { count: pendCount }] = await Promise.all([
           supabaseAdmin
             .from('inscripciones_eventos')
@@ -386,19 +474,23 @@ async function main() {
         assert((postInsCount ?? 0) === 0, 'Existen inscripciones tras un rechazo.')
         assert((pendCount ?? 0) === 0, 'Atleta 1 quedó bloqueado con invitación PENDIENTE tras rechazo.')
 
-        return `Invitación rechazada limpiamente (0 inscripciones creadas; Atleta 1 libre para invitar de nuevo).`
+        return `Filtrado por sexo y matriz de compatibilidad (M/F/MIXTA) verificados + invitación rechazada sin inscripciones.`
       }
     )
 
     // -------------------------------------------------------------------------
-    // TEST 4: Flujo de Duplas — Aceptación y Vínculo Atómico
+    // TEST 4: Flujo de Duplas — Aceptación DUPLA_MIXTA ('M' + 'F') y Vínculo Atómico
     // -------------------------------------------------------------------------
     const t4Ok = await executeTest(
       reports,
       'TEST 4',
-      'Flujo de Duplas — Aceptación y Vínculo Atómico (2 Filas + equipo_id)',
+      'Flujo de Duplas — Aceptación DUPLA_MIXTA (M + F) y Vínculo Atómico',
       async () => {
-        // 1. Nueva invitación Atleta 1 -> Atleta 2 (prueba que Atleta 1 quedó libre tras el rechazo)
+        // 0. Validar compatibilidad cruzada antes de crear y aceptar
+        const compat = validarCompatibilidadDupla('M', 'F', 'DUPLA_MIXTA')
+        assert(compat.valid, `Compatibilidad inesperadamente rechazada: ${compat.error}`)
+
+        // 1. Nueva invitación Atleta 1 ('M') -> Atleta 2 ('F')
         const { data: nuevaInv, error: invErr } = await supabaseAdmin
           .from('invitaciones_duplas')
           .insert({
@@ -412,7 +504,7 @@ async function main() {
           .single()
         assert(!invErr && nuevaInv?.id, `Error creando nueva invitación: ${invErr?.message}`)
 
-        // 2. Ejecutar lógica exacta de aceptación atómica (misma secuencia que aceptarInvitacionDuplaAction)
+        // 2. Ejecutar lógica exacta de aceptación atómica
         const equipoId = crypto.randomUUID()
 
         const { data: updatedInv, error: updErr } = await supabaseAdmin
@@ -476,7 +568,7 @@ async function main() {
           'Modalidad incorrecta en las filas de dupla.'
         )
 
-        return `2 inscripciones confirmadas vinculadas con equipo_id=${equipoId.slice(0, 8)}... y partner_usuario_id cruzado.`
+        return `2 inscripciones DUPLA_MIXTA (M + F) confirmadas con equipo_id=${equipoId.slice(0, 8)}... y partner_usuario_id cruzado.`
       }
     )
 

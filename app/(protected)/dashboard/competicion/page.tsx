@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { Trophy, Flame, Clock, ArrowRight, Calendar } from 'lucide-react'
 import ProximasCompetenciasClient from '@/components/dashboard/ProximasCompetenciasClient'
 import BandejaInvitacionesDupla from '@/components/dashboard/BandejaInvitacionesDupla'
+import SelectorSexoAtletaBanner from '@/components/dashboard/SelectorSexoAtletaBanner'
 import { obtenerDatosPortalAtleta } from '@/src/lib/atleta-data'
 import {
   formatMsToTime,
@@ -140,6 +141,13 @@ export default async function CompeticionPage({
       </section>
 
       {/* =====================================================================
+          AVISO RÁPIDO SI EL ATLETA ANTIGUO AÚN NO DEFINE SU SEXO / CATEGORÍA
+      ===================================================================== */}
+      {!datos.usuario?.sexo && (
+        <SelectorSexoAtletaBanner context="competicion" />
+      )}
+
+      {/* =====================================================================
           BLOQUE 2: BANDEJA COMPLETA DE INVITACIONES DE DUPLA
       ===================================================================== */}
       <BandejaInvitacionesDupla
@@ -156,6 +164,7 @@ export default async function CompeticionPage({
         misInscripcionesMap={datos.misInscripcionesMap}
         misInvitacionesEnviadasPorEvento={datos.invitacionesEnviadasPorEvento}
         companerosPorEvento={datos.companerosDisponiblesPorEvento}
+        sexoAtleta={datos.usuario?.sexo || null}
       />
 
       {/* =====================================================================

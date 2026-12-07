@@ -9,7 +9,9 @@ import {
   ModalidadEvento,
   MODALIDADES_EVENTO,
   MODALIDADES_LABELS,
+  SexoAtleta,
 } from '@/src/types'
+import { normalizarSexo } from '@/src/lib/sexo-rules'
 import { formatMsToTime, resolveTiempoMs } from '@/src/utils/time'
 import AtletaDetalleAdminClient, {
   EventoSelectOption,
@@ -43,14 +45,25 @@ export default async function AdminAtletaDetallePage({ params }: PageProps) {
   const { id } = await params
   const supabaseAdmin = getSupabaseAdminClient()
 
-  // 2. Consultar ficha personal del atleta
-  const { data: usuarioData } = await supabaseAdmin
+  // 2. Consultar ficha personal del atleta (con fallback seguro si columna sexo está pendiente de migración)
+  let { data: usuarioData, error: userErr } = await supabaseAdmin
     .from('usuarios')
     .select(
-      'id, nombres, email, cedula, telefono, talla_franela, rol, acepto_terminos, acepto_privacidad_at, creado_en'
+      'id, nombres, sexo, email, cedula, telefono, talla_franela, rol, acepto_terminos, acepto_privacidad_at, creado_en'
     )
     .eq('id', id)
     .maybeSingle()
+
+  if (userErr && userErr.message?.includes('sexo')) {
+    const retry = await supabaseAdmin
+      .from('usuarios')
+      .select(
+        'id, nombres, email, cedula, telefono, talla_franela, rol, acepto_terminos, acepto_privacidad_at, creado_en'
+      )
+      .eq('id', id)
+      .maybeSingle()
+    usuarioData = retry.data ? ({ ...retry.data, sexo: null } as any) : null
+  }
 
   if (!usuarioData) {
     return (
@@ -79,6 +92,7 @@ export default async function AdminAtletaDetallePage({ params }: PageProps) {
   const atleta: PerfilAtletaAdmin = {
     id: usuarioData.id,
     nombres: usuarioData.nombres || 'Atleta Sin Nombre',
+    sexo: normalizarSexo((usuarioData as any).sexo) as SexoAtleta | null,
     email: usuarioData.email || null,
     cedula: usuarioData.cedula || null,
     telefono: usuarioData.telefono || null,

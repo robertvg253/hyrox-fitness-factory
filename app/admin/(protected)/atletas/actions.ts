@@ -6,13 +6,15 @@ import {
   verificarAdminAutenticado,
   getSupabaseAdminClient,
 } from '@/src/lib/admin-auth'
-import { ModalidadEvento, MODALIDADES_EVENTO } from '@/src/types'
+import { ModalidadEvento, MODALIDADES_EVENTO, SexoAtleta } from '@/src/types'
+import { normalizarSexo } from '@/src/lib/sexo-rules'
 import { parseTimeToMs, formatMsToTime } from '@/src/utils/time'
 
 const VALID_MODALIDADES: ModalidadEvento[] = MODALIDADES_EVENTO.map((m) => m.code)
 
 export interface CrearAtletaManualPayload {
   nombres: string
+  sexo: SexoAtleta
   email: string
   cedula: string
   telefono?: string | null
@@ -35,6 +37,7 @@ export async function crearAtletaManualAdminAction(
     if (!auth.ok) return { success: false, error: auth.error }
 
     const nombres = (payload.nombres || '').trim()
+    const sexoValido = normalizarSexo(payload.sexo)
     const email = (payload.email || '').trim().toLowerCase()
     const cedula = (payload.cedula || '')
       .replace(/[\s\-\.]/g, '')
@@ -46,6 +49,13 @@ export async function crearAtletaManualAdminAction(
       return {
         success: false,
         error: 'El nombre completo del atleta debe tener al menos 3 caracteres.',
+      }
+    }
+
+    if (!sexoValido) {
+      return {
+        success: false,
+        error: 'Selecciona el sexo / categoría competitiva del atleta (Hombre o Mujer).',
       }
     }
 
@@ -96,6 +106,7 @@ export async function crearAtletaManualAdminAction(
         email_confirm: true,
         user_metadata: {
           name: nombres,
+          sexo: sexoValido,
           telefono,
           talla_franela: talla,
           created_by_admin: true,
@@ -118,6 +129,7 @@ export async function crearAtletaManualAdminAction(
     const usuarioRow: Record<string, any> = {
       id: nuevoId,
       nombres,
+      sexo: sexoValido,
       email,
       cedula,
       telefono,
@@ -134,10 +146,18 @@ export async function crearAtletaManualAdminAction(
     if (
       insErr &&
       (insErr.message?.includes('acepto_privacidad_at') ||
-        insErr.message?.includes('acepto_terminos'))
+        insErr.message?.includes('acepto_terminos') ||
+        insErr.message?.includes('sexo'))
     ) {
-      delete usuarioRow.acepto_privacidad_at
-      delete usuarioRow.acepto_terminos
+      if (insErr.message?.includes('acepto_privacidad_at')) {
+        delete usuarioRow.acepto_privacidad_at
+      }
+      if (insErr.message?.includes('acepto_terminos')) {
+        delete usuarioRow.acepto_terminos
+      }
+      if (insErr.message?.includes('sexo')) {
+        delete usuarioRow.sexo
+      }
       const retry = await supabaseAdmin.from('usuarios').upsert(usuarioRow)
       insErr = retry.error
     }

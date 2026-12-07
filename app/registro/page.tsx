@@ -11,7 +11,6 @@ import {
   AlertCircle,
   Loader2,
   RefreshCw,
-  Calendar,
   ExternalLink,
   Mail,
 } from 'lucide-react'
@@ -21,19 +20,13 @@ import PasswordInput from '@/components/ui/PasswordInput'
 import FitnessFactoryLogo from '@/components/brand/FitnessFactoryLogo'
 import EditorialFooter from '@/components/brand/EditorialFooter'
 import {
-  obtenerEventosAbiertosRegistro,
   evaluarDisponibilidadRegistro,
   registrarAtletaAutonomo,
 } from './actions'
-import {
-  Evento,
-  ModalidadEvento,
-  MODALIDADES_EVENTO,
-} from '@/src/types'
-import { formatFechaEvento12h } from '@/src/utils/time'
+import { SexoAtleta } from '@/src/types'
 import ModalPrivacidadDerecho from '@/components/legal/ModalPrivacidadDerecho'
 
-type WizardStep = 1 | 2 | 3 | 4 | 5
+type WizardStep = 1 | 2 | 3 | 4
 
 const STEP_EDITORIAL: Record<
   WizardStep,
@@ -46,39 +39,35 @@ const STEP_EDITORIAL: Record<
   }
 > = {
   1: {
-    code: '01 / 05',
+    code: '01 / 04',
     label: '(Identidad)',
     headlineTop: 'ENTRA A LA',
     headlineAccent: 'PISTA OFICIAL',
-    helper: 'Documento de identidad y nombre completo para tu ficha y ranking.',
+    helper:
+      'Documento de identidad, nombre completo y categoría competitiva para tu ficha.',
   },
   2: {
-    code: '02 / 05',
+    code: '02 / 04',
     label: '(Perfil de Atleta)',
     headlineTop: 'CONTACTO Y',
     headlineAccent: 'NACIMIENTO',
     helper: 'Tu correo será tu llave al portal multi-evento Hyrox Factory.',
   },
   3: {
-    code: '03 / 05',
+    code: '03 / 04',
     label: '(Verificación de Correo)',
     headlineTop: 'VALIDA TU',
     headlineAccent: 'CORREO',
-    helper: 'Te enviaremos un código de 6 dígitos a tu correo para confirmar tu cuenta.',
+    helper:
+      'Te enviaremos un código de 6 dígitos a tu correo para confirmar tu cuenta.',
   },
   4: {
-    code: '04 / 05',
+    code: '04 / 04',
     label: '(Acceso y Privacidad)',
-    headlineTop: 'EQUIPAMIENTO',
-    headlineAccent: 'Y SEGURIDAD',
-    helper: 'Selecciona tu talla, define tu contraseña y acepta las políticas.',
-  },
-  5: {
-    code: '05 / 05',
-    label: '(Convocatoria Opcional)',
     headlineTop: 'COMPLETA TU',
-    headlineAccent: 'REGISTRO',
-    helper: 'Inscríbete ahora en un evento abierto o entra directo a tu panel.',
+    headlineAccent: 'CUENTA',
+    helper:
+      'Selecciona tu talla, define tu contraseña y acepta las políticas para ingresar.',
   },
 }
 
@@ -94,14 +83,11 @@ export default function RegistroEditorialPage() {
   const submitLockRef = useRef(false)
   const [globalError, setGlobalError] = useState<string | null>(null)
 
-  // Eventos abiertos y futuros (opcionales)
-  const [eventosAbiertos, setEventosAbiertos] = useState<Evento[]>([])
-  const [loadingEventos, setLoadingEventos] = useState(true)
-
-  // Paso 1: Identidad + Campo Honeypot Anti-Bot (invisible para humanos)
+  // Paso 1: Identidad + Sexo / Categoría Competitiva + Campo Honeypot Anti-Bot
   const [tipoDoc, setTipoDoc] = useState('V')
   const [numeroDoc, setNumeroDoc] = useState('')
   const [nombres, setNombres] = useState('')
+  const [sexo, setSexo] = useState<SexoAtleta | ''>('')
   const [websiteHoneypot, setWebsiteHoneypot] = useState('')
 
   // Paso 2: Correo, Teléfono y Fecha de Nacimiento
@@ -129,36 +115,9 @@ export default function RegistroEditorialPage() {
   const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false)
   const [modalPrivacidadOpen, setModalPrivacidadOpen] = useState(false)
 
-  // Paso 5: Convocatoria Opcional (modalidades individuales directas)
-  const [eventoSeleccionadoId, setEventoSeleccionadoId] = useState<string>('')
-  const [modalidadSeleccionada, setModalidadSeleccionada] = useState<
-    ModalidadEvento | ''
-  >('')
-
   // Refs de foco
   const cedulaInputRef = useRef<HTMLInputElement | null>(null)
   const emailInputRef = useRef<HTMLInputElement | null>(null)
-
-  // Cargar eventos abiertos y futuros (opcionales)
-  useEffect(() => {
-    async function loadEventos() {
-      setLoadingEventos(true)
-      const res = await obtenerEventosAbiertosRegistro()
-      if (res.success && Array.isArray(res.eventos)) {
-        setEventosAbiertos(res.eventos)
-        if (res.eventos.length > 0) {
-          const primero = res.eventos[0]
-          const modIndiv = primero.modalidades_activas?.find(
-            (m) => !m.startsWith('DUPLA_')
-          )
-          setEventoSeleccionadoId(primero.id)
-          setModalidadSeleccionada(modIndiv || '')
-        }
-      }
-      setLoadingEventos(false)
-    }
-    loadEventos()
-  }, [])
 
   // Auto-scroll arriba y foco suave al cambiar de paso
   useEffect(() => {
@@ -235,6 +194,10 @@ export default function RegistroEditorialPage() {
         email: cleanEmail,
         options: {
           shouldCreateUser: true,
+          data: {
+            name: nombres.trim(),
+            sexo: sexo || undefined,
+          },
         },
       })
 
@@ -412,6 +375,11 @@ export default function RegistroEditorialPage() {
     if (nombres.trim().length < 3) {
       return toast.error('Ingresa tus nombres y apellidos completos.')
     }
+    if (!sexo) {
+      return toast.error(
+        'Selecciona tu categoría competitiva (Hombre o Mujer).'
+      )
+    }
     goToStep(2)
   }
 
@@ -467,9 +435,22 @@ export default function RegistroEditorialPage() {
     goToStep(4)
   }
 
-  const handleStep4Continue = (e: React.FormEvent) => {
+  // Paso 4 Final: Crear cuenta oficial y redirigir directo a /dashboard
+  const handleCrearCuentaFinal = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submitLockRef.current || isSubmitting) return
     setGlobalError(null)
+
+    if (!sexo) {
+      toast.error('Debes seleccionar tu categoría competitiva.')
+      goToStep(1)
+      return
+    }
+    if (!emailVerified) {
+      toast.error('Tu correo electrónico debe estar verificado.')
+      goToStep(3)
+      return
+    }
     if (!tallaFranela) {
       return toast.error('Selecciona tu talla de franela.')
     }
@@ -480,30 +461,6 @@ export default function RegistroEditorialPage() {
       return toast.error(
         'Debes aceptar las Políticas de Privacidad para continuar.'
       )
-    }
-    goToStep(5)
-  }
-
-  // Registro Final en Supabase (con o sin inscripción opcional individual)
-  const ejecutarRegistroFinal = async (conEventoOpcional: boolean) => {
-    if (submitLockRef.current || isSubmitting) return
-    setGlobalError(null)
-
-    if (!emailVerified) {
-      toast.error('Tu correo electrónico debe estar verificado.')
-      goToStep(3)
-      return
-    }
-
-    if (!aceptaPrivacidad) {
-      toast.error('Debes aceptar las Políticas de Privacidad.')
-      goToStep(4)
-      return
-    }
-
-    if (conEventoOpcional && (!eventoSeleccionadoId || !modalidadSeleccionada)) {
-      toast.error('Selecciona un evento y una modalidad individual.')
-      return
     }
 
     submitLockRef.current = true
@@ -516,6 +473,7 @@ export default function RegistroEditorialPage() {
       const res = await registrarAtletaAutonomo({
         cedula: fullCedula,
         nombres: nombres.trim(),
+        sexo,
         email: email.trim().toLowerCase(),
         telefono: fullPhone,
         tallaFranela,
@@ -523,20 +481,12 @@ export default function RegistroEditorialPage() {
         password,
         aceptoTerminos: true,
         website: websiteHoneypot,
-        eventoId: conEventoOpcional ? eventoSeleccionadoId : null,
-        modalidad:
-          conEventoOpcional && modalidadSeleccionada
-            ? modalidadSeleccionada
-            : null,
       })
 
       if (res.success) {
-        toast.success(
-          res.inscritoEnEvento
-            ? '¡Cuenta creada e inscripción confirmada!'
-            : '¡Cuenta oficial creada! Bienvenido a Hyrox Factory.',
-          { duration: 3500 }
-        )
+        toast.success('¡Cuenta oficial creada! Bienvenido a Hyrox Factory.', {
+          duration: 3500,
+        })
 
         // Refrescar sesión con la contraseña recién configurada
         await supabase.auth.signInWithPassword({
@@ -560,25 +510,8 @@ export default function RegistroEditorialPage() {
     }
   }
 
-  const eventoActivoObj =
-    eventosAbiertos.find((ev) => ev.id === eventoSeleccionadoId) || null
-
-  // En el registro inicial solo se inscriben directamente modalidades individuales;
-  // las duplas requieren invitación interna a un compañero registrado desde /dashboard/competicion.
-  const modalidadesIndividualesEvento = eventoActivoObj
-    ? MODALIDADES_EVENTO.filter(
-        (m) =>
-          m.tipo === 'individual' &&
-          eventoActivoObj.modalidades_activas.includes(m.code)
-      )
-    : []
-
-  const tieneModalidadesDuplaEvento = eventoActivoObj
-    ? eventoActivoObj.modalidades_activas.some((m) => m.startsWith('DUPLA_'))
-    : false
-
   const currentEditorial = STEP_EDITORIAL[step]
-  const progressPercent = (step / 5) * 100
+  const progressPercent = (step / 4) * 100
 
   const slideVariants = {
     enter: (dir: number) => ({ x: dir > 0 ? 24 : -24, opacity: 0 }),
@@ -679,7 +612,7 @@ export default function RegistroEditorialPage() {
 
             <AnimatePresence mode="wait" custom={direction}>
               {/* =============================================================
-                  PASO 01: IDENTIDAD (CÉDULA + NOMBRES)
+                  PASO 01: IDENTIDAD (CÉDULA + NOMBRES + SEXO / CATEGORÍA)
               ============================================================= */}
               {step === 1 && (
                 <motion.form
@@ -769,11 +702,71 @@ export default function RegistroEditorialPage() {
                     />
                   </div>
 
+                  {/* Selector Obligatorio de Sexo / Categoría Competitiva */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold uppercase tracking-widest text-[#080808]">
+                        Sexo / Categoría Competitiva *
+                      </span>
+                      {sexo && (
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-[#02A8B3]">
+                          ({sexo === 'M' ? 'Hombre' : 'Mujer'})
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      {(
+                        [
+                          { value: 'M' as const, label: 'Hombre', sub: 'Masculino' },
+                          { value: 'F' as const, label: 'Mujer', sub: 'Femenino' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = sexo === opt.value
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setSexo(opt.value)}
+                            aria-pressed={active}
+                            className={`h-16 px-4 border-2 flex flex-col items-start justify-center transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#080808] text-white border-[#080808]'
+                                : 'bg-white text-[#080808] border-black/20 hover:border-[#080808]'
+                            }`}
+                          >
+                            <div className="w-full flex items-center justify-between">
+                              <span
+                                className={`font-display text-2xl font-black uppercase leading-none ${
+                                  active ? 'text-[#02D7E5]' : 'text-[#080808]'
+                                }`}
+                              >
+                                {opt.label}
+                              </span>
+                              {active && (
+                                <Check className="w-4 h-4 text-[#02D7E5] stroke-[3]" />
+                              )}
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-widest mt-1 ${
+                                active ? 'text-neutral-300' : 'text-neutral-500'
+                              }`}
+                            >
+                              Categoría {opt.sub}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
                   <div className="pt-2">
                     <button
                       type="submit"
                       disabled={
-                        numeroDoc.trim().length < 6 || nombres.trim().length < 3
+                        numeroDoc.trim().length < 6 ||
+                        nombres.trim().length < 3 ||
+                        !sexo
                       }
                       className="w-full h-14 bg-[#080808] hover:bg-neutral-900 text-white font-display text-xl font-extrabold uppercase tracking-wider flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-35"
                     >
@@ -1069,7 +1062,7 @@ export default function RegistroEditorialPage() {
               )}
 
               {/* =============================================================
-                  PASO 04: TALLA, CONTRASEÑA Y PRIVACIDAD (CHECKBOX FALSE)
+                  PASO 04 FINAL: TALLA, CONTRASEÑA, PRIVACIDAD -> CREAR CUENTA
               ============================================================= */}
               {step === 4 && (
                 <motion.form
@@ -1080,7 +1073,7 @@ export default function RegistroEditorialPage() {
                   animate="center"
                   exit="exit"
                   transition={{ duration: 0.2 }}
-                  onSubmit={handleStep4Continue}
+                  onSubmit={handleCrearCuentaFinal}
                   className="space-y-6"
                 >
                   <div className="space-y-2.5">
@@ -1218,237 +1211,26 @@ export default function RegistroEditorialPage() {
                   <button
                     type="submit"
                     disabled={
-                      !tallaFranela || !isPasswordReady || !aceptaPrivacidad
+                      isSubmitting ||
+                      !tallaFranela ||
+                      !isPasswordReady ||
+                      !aceptaPrivacidad
                     }
-                    className="w-full h-14 bg-[#080808] hover:bg-neutral-900 text-white font-display text-xl font-extrabold uppercase tracking-wider flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-35"
+                    className="w-full h-14 bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-[#080808] font-display text-xl font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-35"
                   >
-                    <span>Continuar</span>
-                    <ArrowRight className="w-5 h-5 text-[#02D7E5]" />
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin text-[#080808]" />
+                        <span>Creando Cuenta...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Crear Mi Cuenta Oficial</span>
+                        <ArrowRight className="w-5 h-5 text-[#080808]" />
+                      </>
+                    )}
                   </button>
                 </motion.form>
-              )}
-
-              {/* =============================================================
-                  PASO 05: CONVOCATORIA OPCIONAL (SOLO EVENTOS FUTUROS ABIERTOS)
-              ============================================================= */}
-              {step === 5 && (
-                <motion.div
-                  key="step-5"
-                  custom={direction}
-                  variants={slideVariants}
-                  initial="enter"
-                  animate="center"
-                  exit="exit"
-                  transition={{ duration: 0.2 }}
-                  className="space-y-6"
-                >
-                  {loadingEventos ? (
-                    <div className="py-10 flex flex-col items-center justify-center gap-3 text-neutral-500">
-                      <Loader2 className="w-6 h-6 animate-spin text-[#080808]" />
-                      <span className="text-xs font-bold uppercase tracking-widest">
-                        Consultando convocatorias abiertas...
-                      </span>
-                    </div>
-                  ) : eventosAbiertos.length === 0 ? (
-                    <div className="space-y-6">
-                      <div className="p-5 bg-[#080808] text-white space-y-2">
-                        <span className="text-[11px] font-bold uppercase tracking-widest text-[#02D7E5] block">
-                          (Cuenta Lista en Cero)
-                        </span>
-                        <h2 className="font-display text-3xl font-black uppercase leading-none text-white">
-                          SIN CONVOCATORIAS ABIERTAS HOY
-                        </h2>
-                        <p className="text-xs text-neutral-300 leading-relaxed pt-1">
-                          Tu cuenta oficial quedará activa de inmediato. Cuando
-                          se habiliten próximos Tests o Simulacros, podrás
-                          inscribirte en un clic desde tu panel de atleta.
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => ejecutarRegistroFinal(false)}
-                        disabled={isSubmitting}
-                        className="w-full h-14 bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-[#080808] font-display text-xl font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-40"
-                      >
-                        {isSubmitting ? (
-                          <>
-                            <Loader2 className="w-5 h-5 animate-spin text-[#080808]" />
-                            <span>Creando Cuenta...</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>Crear Mi Cuenta Oficial</span>
-                            <ArrowRight className="w-5 h-5 text-[#080808]" />
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-6">
-                      <div className="space-y-2.5">
-                        <span className="text-xs font-extrabold uppercase tracking-widest text-[#080808] block">
-                          (Opcional) Inscríbete en un evento abierto
-                        </span>
-
-                        <div className="divide-y divide-black/15 border-y border-black/15">
-                          {eventosAbiertos.map((ev) => {
-                            const selected = ev.id === eventoSeleccionadoId
-                            return (
-                              <button
-                                key={ev.id}
-                                type="button"
-                                onClick={() => {
-                                  setEventoSeleccionadoId(ev.id)
-                                  const modIndiv = ev.modalidades_activas?.find(
-                                    (m) => !m.startsWith('DUPLA_')
-                                  )
-                                  setModalidadSeleccionada(modIndiv || '')
-                                }}
-                                className={`w-full text-left py-4 px-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                                  selected
-                                    ? 'bg-[#080808] text-white'
-                                    : 'bg-white text-[#080808] hover:bg-neutral-100'
-                                }`}
-                              >
-                                <div className="space-y-1 min-w-0">
-                                  <span
-                                    className={`text-[10px] font-extrabold uppercase tracking-widest block ${
-                                      selected
-                                        ? 'text-[#02D7E5]'
-                                        : 'text-neutral-500'
-                                    }`}
-                                  >
-                                    (
-                                    {ev.tipo === 'TEST'
-                                      ? 'Test Oficial'
-                                      : 'Simulacro Oficial'}
-                                    )
-                                  </span>
-                                  <h3 className="font-display text-2xl font-bold uppercase leading-none truncate">
-                                    {ev.nombre}
-                                  </h3>
-                                  <p
-                                    className={`text-xs flex items-center gap-1.5 pt-0.5 ${
-                                      selected
-                                        ? 'text-neutral-300'
-                                        : 'text-neutral-500'
-                                    }`}
-                                  >
-                                    <Calendar className="w-3.5 h-3.5 text-[#02D7E5] shrink-0" />
-                                    <span>
-                                      {formatFechaEvento12h(ev.fecha_evento)}
-                                    </span>
-                                  </p>
-                                </div>
-
-                                <div
-                                  className={`w-6 h-6 border-2 flex items-center justify-center shrink-0 ${
-                                    selected
-                                      ? 'bg-[#02D7E5] border-[#02D7E5] text-[#080808]'
-                                      : 'border-black/30'
-                                  }`}
-                                >
-                                  {selected && (
-                                    <Check className="w-4 h-4 stroke-[3]" />
-                                  )}
-                                </div>
-                              </button>
-                            )
-                          })}
-                        </div>
-                      </div>
-
-                      {eventoActivoObj &&
-                        modalidadesIndividualesEvento.length > 0 && (
-                          <div className="space-y-2.5">
-                            <span className="text-xs font-extrabold uppercase tracking-widest text-[#080808] block">
-                              Modalidad Individual Directa
-                            </span>
-
-                            <div className="grid grid-cols-1 gap-2">
-                              {modalidadesIndividualesEvento.map((mod) => {
-                                const active = modalidadSeleccionada === mod.code
-                                return (
-                                  <button
-                                    key={mod.code}
-                                    type="button"
-                                    onClick={() =>
-                                      setModalidadSeleccionada(mod.code)
-                                    }
-                                    className={`h-12 px-4 border-2 flex items-center justify-between transition-colors cursor-pointer ${
-                                      active
-                                        ? 'bg-[#080808] text-white border-[#080808]'
-                                        : 'bg-white text-[#080808] border-black/15 hover:border-[#080808]'
-                                    }`}
-                                  >
-                                    <span className="text-sm font-bold">
-                                      {mod.label}
-                                    </span>
-                                    <span
-                                      className={`text-[10px] font-extrabold uppercase tracking-widest ${
-                                        active
-                                          ? 'text-[#02D7E5]'
-                                          : 'text-neutral-400'
-                                      }`}
-                                    >
-                                      Individual
-                                    </span>
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                      {tieneModalidadesDuplaEvento && (
-                        <p className="text-xs text-neutral-600 border-l-2 border-[#02D7E5] pl-3 leading-relaxed">
-                          <strong className="text-[#080808]">
-                            ¿Compites en Dupla?
-                          </strong>{' '}
-                          Crea tu cuenta ahora omitiendo este paso y envía la
-                          invitación oficial a tu compañero desde tu panel.
-                        </p>
-                      )}
-
-                      <div className="space-y-3 pt-2">
-                        {modalidadesIndividualesEvento.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => ejecutarRegistroFinal(true)}
-                            disabled={
-                              isSubmitting ||
-                              !eventoSeleccionadoId ||
-                              !modalidadSeleccionada
-                            }
-                            className="w-full h-14 bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-[#080808] font-display text-xl font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-40"
-                          >
-                            {isSubmitting ? (
-                              <>
-                                <Loader2 className="w-5 h-5 animate-spin text-[#080808]" />
-                                <span>Procesando...</span>
-                              </>
-                            ) : (
-                              <>
-                                <span>Crear Cuenta e Inscribirme</span>
-                                <ArrowRight className="w-5 h-5 text-[#080808]" />
-                              </>
-                            )}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => ejecutarRegistroFinal(false)}
-                          disabled={isSubmitting}
-                          className="w-full h-12 border-2 border-[#080808] bg-white hover:bg-neutral-100 text-[#080808] text-xs font-extrabold uppercase tracking-widest transition-colors cursor-pointer disabled:opacity-40"
-                        >
-                          Omitir evento y entrar directo a mi panel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </motion.div>
               )}
             </AnimatePresence>
           </div>
