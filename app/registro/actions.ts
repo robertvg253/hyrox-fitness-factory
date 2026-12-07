@@ -86,10 +86,19 @@ export async function obtenerEventosAbiertosRegistro(): Promise<{
 export async function evaluarDisponibilidadRegistro(params: {
   cedula: string
   email: string
+  website?: string
 }): Promise<{
   success: boolean
   error?: string
 }> {
+  // Protección Honeypot anti-bot: rechazar silenciosamente sin tocar BD ni enviar OTP
+  if (params.website && params.website.trim().length > 0) {
+    return {
+      success: false,
+      error: 'No se pudo procesar la solicitud.',
+    }
+  }
+
   const supabaseAdmin = getAdminClient()
   const cedulaNormalizada = params.cedula.replace(/[\s\-\.]/g, '').toUpperCase()
   const emailNormalizado = params.email.trim().toLowerCase()
@@ -132,6 +141,8 @@ export interface RegistroAutonomoPayload {
   fechaNacimiento: string
   password: string
   aceptoTerminos: boolean
+  /** Campo Honeypot anti-bot (debe llegar siempre vacío) */
+  website?: string
   /** Opcionales (solo modalidades Individuales directas; duplas se invitan desde el panel) */
   eventoId?: string | null
   modalidad?: ModalidadEvento | null
@@ -163,6 +174,14 @@ export async function registrarAtletaAutonomo(
   const nombresAtleta = payload.nombres.trim()
 
   try {
+    // 0. Protección Honeypot anti-bot: rechazar silenciosamente sin escribir en BD ni enviar correo
+    if (payload.website && payload.website.trim().length > 0) {
+      return {
+        success: false,
+        error: 'No se pudo procesar la solicitud.',
+      }
+    }
+
     // 1. Validar consentimiento explícito de políticas de privacidad
     if (!payload.aceptoTerminos) {
       return {

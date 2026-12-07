@@ -97,10 +97,11 @@ export default function RegistroEditorialPage() {
   const [eventosAbiertos, setEventosAbiertos] = useState<Evento[]>([])
   const [loadingEventos, setLoadingEventos] = useState(true)
 
-  // Paso 1: Identidad
+  // Paso 1: Identidad + Campo Honeypot Anti-Bot (invisible para humanos)
   const [tipoDoc, setTipoDoc] = useState('V')
   const [numeroDoc, setNumeroDoc] = useState('')
   const [nombres, setNombres] = useState('')
+  const [websiteHoneypot, setWebsiteHoneypot] = useState('')
 
   // Paso 2: Correo, Teléfono y Fecha de Nacimiento
   const [email, setEmail] = useState('')
@@ -219,6 +220,9 @@ export default function RegistroEditorialPage() {
   // HANDLERS OTP POR CORREO (SUPABASE AUTH)
   // ============================================================================
   const handleEnviarEmailOtp = async () => {
+    // Honeypot anti-bot: detener silenciosamente sin despachar OTP
+    if (websiteHoneypot.trim().length > 0) return
+
     const cleanEmail = email.trim().toLowerCase()
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return toast.error('Ingresa un correo electrónico válido.')
@@ -435,6 +439,7 @@ export default function RegistroEditorialPage() {
       const check = await evaluarDisponibilidadRegistro({
         cedula: fullCedula,
         email: email.trim(),
+        website: websiteHoneypot,
       })
 
       if (!check.success) {
@@ -518,6 +523,7 @@ export default function RegistroEditorialPage() {
         fechaNacimiento,
         password,
         aceptoTerminos: true,
+        website: websiteHoneypot,
         eventoId: conEventoOpcional ? eventoSeleccionadoId : null,
         modalidad:
           conEventoOpcional && modalidadSeleccionada
@@ -687,6 +693,18 @@ export default function RegistroEditorialPage() {
                   onSubmit={handleStep1Continue}
                   className="space-y-6"
                 >
+                  {/* Campo Honeypot anti-bot (oculto para humanos) */}
+                  <input
+                    type="text"
+                    name="website"
+                    value={websiteHoneypot}
+                    onChange={(e) => setWebsiteHoneypot(e.target.value)}
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    className="hidden"
+                  />
+
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <label

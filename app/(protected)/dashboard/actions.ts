@@ -421,7 +421,25 @@ export async function enviarInvitacionDuplaAction(payload: {
       }
     }
 
-    // 4. Validar que el remitente no tenga ya una invitación PENDIENTE en este evento
+    // 4. Protecciones anti-spam en invitaciones de dupla:
+    //    4.1 Validar que no exista ya una invitación PENDIENTE hacia este mismo destinatario en este evento
+    const { data: duplicadaMismoDestino } = await supabaseAdmin
+      .from('invitaciones_duplas')
+      .select('id')
+      .eq('evento_id', payload.eventoId)
+      .eq('remitente_id', user.id)
+      .eq('destinatario_id', payload.destinatarioId)
+      .eq('estado', 'PENDIENTE')
+      .maybeSingle()
+
+    if (duplicadaMismoDestino?.id) {
+      return {
+        success: false,
+        error: `Ya enviaste una invitación pendiente a ${destinatario.nombres} para este evento.`,
+      }
+    }
+
+    //    4.2 Validar que el remitente no tenga otra invitación PENDIENTE activa en este evento
     const { data: pendienteExistente } = await supabaseAdmin
       .from('invitaciones_duplas')
       .select('id, destinatario_id')
@@ -435,6 +453,21 @@ export async function enviarInvitacionDuplaAction(payload: {
         success: false,
         error:
           'Ya tienes una invitación pendiente en este evento. Cancélala si deseas invitar a otro compañero.',
+      }
+    }
+
+    //    4.3 Límite anti-spam: máximo 5 invitaciones enviadas por remitente para un mismo evento
+    const { count: totalEnviadasEvento } = await supabaseAdmin
+      .from('invitaciones_duplas')
+      .select('id', { count: 'exact', head: true })
+      .eq('evento_id', payload.eventoId)
+      .eq('remitente_id', user.id)
+
+    if ((totalEnviadasEvento ?? 0) >= 5) {
+      return {
+        success: false,
+        error:
+          'Has alcanzado el límite máximo de 5 invitaciones enviadas para este evento.',
       }
     }
 
@@ -678,6 +711,7 @@ export async function aceptarInvitacionDuplaAction(
 
 /**
  * Rechaza una invitación de Dupla (sin enviar correo).
+ * Valida obligatoriamente evento_id, estado INSCRIPCIONES_ABIERTAS y fecha futura.
  */
 export async function rechazarInvitacionDuplaAction(
   invitacionId: string
@@ -699,11 +733,11 @@ export async function rechazarInvitacionDuplaAction(
 
     const { data: inv } = await supabaseAdmin
       .from('invitaciones_duplas')
-      .select('id, destinatario_id, estado')
+      .select('id, evento_id, destinatario_id, estado')
       .eq('id', invitacionId)
       .maybeSingle()
 
-    if (!inv || inv.destinatario_id !== user.id) {
+    if (!inv || !inv.evento_id || inv.destinatario_id !== user.id) {
       return {
         success: false,
         error: 'Invitación no encontrada o sin permisos.',
@@ -717,10 +751,30 @@ export async function rechazarInvitacionDuplaAction(
       }
     }
 
+    // Validar que el evento asociado exista, esté abierto y sea futuro
+    const { data: evento } = await supabaseAdmin
+      .from('eventos')
+      .select('id, estado, fecha_evento')
+      .eq('id', inv.evento_id)
+      .maybeSingle()
+
+    if (
+      !evento ||
+      evento.estado !== 'INSCRIPCIONES_ABIERTAS' ||
+      !esFechaEventoVigente(evento.fecha_evento)
+    ) {
+      return {
+        success: false,
+        error:
+          'Este evento ya cerró inscripciones o su fecha ya pasó.',
+      }
+    }
+
     const { error } = await supabaseAdmin
       .from('invitaciones_duplas')
       .update({ estado: 'RECHAZADA' })
       .eq('id', inv.id)
+      .eq('evento_id', inv.evento_id)
       .eq('estado', 'PENDIENTE')
 
     if (error) {
@@ -744,6 +798,7 @@ export async function rechazarInvitacionDuplaAction(
 
 /**
  * Permite al remitente cancelar su invitación pendiente para invitar a otro compañero.
+ * Valida obligatoriamente evento_id vigente.
  */
 export async function cancelarInvitacionDuplaAction(
   invitacionId: string
@@ -763,10 +818,42 @@ export async function cancelarInvitacionDuplaAction(
 
     const supabaseAdmin = getAdminClient()
 
+    const { data: inv } = await supabaseAdmin
+      .from('invitaciones_duplas')
+      .select('id, evento_id, remitente_id, estado')
+      .eq('id', invitacionId)
+      .maybeSingle()
+
+    if (!inv || !inv.evento_id || inv.remitente_id !== user.id) {
+      return {
+        success: false,
+        error: 'Invitación no encontrada o sin permisos.',
+      }
+    }
+
+    const { data: evento } = await supabaseAdmin
+      .from('eventos')
+      .select('id, estado, fecha_evento')
+      .eq('id', inv.evento_id)
+      .maybeSingle()
+
+    if (
+      !evento ||
+      evento.estado !== 'INSCRIPCIONES_ABIERTAS' ||
+      !esFechaEventoVigente(evento.fecha_evento)
+    ) {
+      return {
+        success: false,
+        error:
+          'Este evento ya cerró inscripciones o su fecha ya pasó.',
+      }
+    }
+
     const { error } = await supabaseAdmin
       .from('invitaciones_duplas')
       .update({ estado: 'CANCELADA' })
-      .eq('id', invitacionId)
+      .eq('id', inv.id)
+      .eq('evento_id', inv.evento_id)
       .eq('remitente_id', user.id)
       .eq('estado', 'PENDIENTE')
 

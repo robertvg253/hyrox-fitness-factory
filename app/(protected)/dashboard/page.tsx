@@ -1,11 +1,10 @@
 import { createClient } from '@/src/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowRight, Trophy, Clock, Flame } from 'lucide-react'
-import ProximasCompetenciasClient from '@/components/dashboard/ProximasCompetenciasClient'
-import BandejaInvitacionesDupla from '@/components/dashboard/BandejaInvitacionesDupla'
+import { ArrowRight, Trophy, Clock, Flame, Users, Calendar, Check } from 'lucide-react'
 import { obtenerDatosPortalAtleta } from '@/src/lib/atleta-data'
 import { formatFechaEvento12h, formatHora12h } from '@/src/utils/time'
+import { MODALIDADES_LABELS } from '@/src/types'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -26,6 +25,11 @@ export default async function DashboardPage() {
     : 'ATLETA'
 
   const { asignacionActiva } = datos
+  const recibidasPendientes = datos.invitacionesRecibidas.filter(
+    (inv) => inv.estado === 'PENDIENTE'
+  )
+  const primeraInvitacionPendiente = recibidasPendientes[0] || null
+
   const ultimasMarcas = datos.historialCompleto
     .filter((h) => h.tiempoMs && h.tiempoMs > 0)
     .slice(0, 6)
@@ -34,7 +38,6 @@ export default async function DashboardPage() {
     <main className="flex flex-col">
       {/* =====================================================================
           BLOQUE 1: HERO EDITORIAL COMPACTO EN NEGRO PURO + FOTO A SANGRE COMPLETA
-          Métricas gigantes directas sobre fondo negro (sin cajas anidadas)
       ===================================================================== */}
       <section className="relative bg-[#080808] text-white overflow-hidden border-b border-white/15">
         <div
@@ -44,7 +47,6 @@ export default async function DashboardPage() {
         <div className="absolute inset-0 bg-gradient-to-b from-[#080808]/60 via-[#080808]/80 to-[#080808] pointer-events-none" />
 
         <div className="relative z-10 px-5 pt-6 pb-8 space-y-7">
-          {/* Saludo + Badge de Heat/Dorsal si aplica */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#02D7E5]">
@@ -81,7 +83,7 @@ export default async function DashboardPage() {
             )}
           </div>
 
-          {/* Métricas Gigantes Directas sobre Fondo Negro (PR + Promedio + Eventos Completados) */}
+          {/* Métricas Gigantes Directas sobre Fondo Negro */}
           <div className="space-y-5 pt-4 border-t border-white/15">
             <div>
               <span className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-neutral-400 block mb-1">
@@ -119,22 +121,146 @@ export default async function DashboardPage() {
       </section>
 
       {/* =====================================================================
-          BLOQUE 2: ALERTA EN ACENTO #02D7E5 SI TIENE INVITACIONES PENDIENTES
+          BLOQUE 2: BANNER COMPACTO SOLO SI HAY INVITACIÓN RECIBIDA PENDIENTE
+          (Al tocarlo lleva directo a /dashboard/competicion?invitacion=<id>)
       ===================================================================== */}
-      <BandejaInvitacionesDupla
-        recibidas={datos.invitacionesRecibidas}
-        enviadas={datos.invitacionesEnviadas}
-        compact
-      />
+      {primeraInvitacionPendiente && (
+        <Link
+          href={`/dashboard/competicion?invitacion=${encodeURIComponent(
+            primeraInvitacionPendiente.id
+          )}`}
+          className="block bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-[#080808] px-5 py-4 border-b-2 border-[#080808] transition-colors"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-[#080808] shrink-0" />
+                <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[#080808]">
+                  (
+                  {recibidasPendientes.length === 1
+                    ? 'Invitación de Dupla Pendiente'
+                    : `${recibidasPendientes.length} Invitaciones de Dupla Pendientes`}
+                  )
+                </span>
+              </div>
+              <p className="font-display text-2xl font-black uppercase leading-none text-[#080808] truncate">
+                {primeraInvitacionPendiente.eventoNombre}
+              </p>
+              <p className="text-xs font-bold text-[#080808]/85 truncate">
+                {primeraInvitacionPendiente.remitenteNombre} te invitó • Toca
+                para responder
+              </p>
+            </div>
+
+            <div className="w-10 h-10 bg-[#080808] text-[#02D7E5] flex items-center justify-center shrink-0">
+              <ArrowRight className="w-5 h-5" />
+            </div>
+          </div>
+        </Link>
+      )}
 
       {/* =====================================================================
-          BLOQUE 3: BLOQUE BLANCO PURO — PRÓXIMAS COMPETENCIAS (SOLO FUTURAS)
+          BLOQUE 3: PRÓXIMAS COMPETENCIAS (SOLO FUTURAS — RESUMEN QUE LLEVA A /competicion)
+          La inscripción e invitación de duplas ocurre exclusivamente en /dashboard/competicion
       ===================================================================== */}
-      <ProximasCompetenciasClient
-        eventosAbiertos={datos.eventosAbiertosFuturos}
-        misInscripcionesMap={datos.misInscripcionesMap}
-        misInvitacionesEnviadasPorEvento={datos.invitacionesEnviadasPorEvento}
-      />
+      <section className="bg-white text-[#080808] px-5 py-7 space-y-5">
+        <div className="flex items-end justify-between gap-2 pb-3 border-b-2 border-[#080808]">
+          <div className="space-y-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-neutral-500 block">
+              (Próximas Competencias)
+            </span>
+            <h2 className="font-display text-4xl font-black uppercase leading-[0.92] tracking-tight text-[#080808]">
+              CONVOCATORIAS <span className="text-[#02A8B3]">ABIERTAS</span>
+            </h2>
+          </div>
+
+          <span className="px-2.5 py-1 bg-[#080808] text-[#02D7E5] text-xs font-extrabold shrink-0">
+            {datos.eventosAbiertosFuturos.length}
+          </span>
+        </div>
+
+        {datos.eventosAbiertosFuturos.length === 0 ? (
+          <div className="py-8 space-y-2 text-center">
+            <Clock className="w-7 h-7 text-neutral-400 mx-auto" />
+            <h3 className="font-display text-2xl font-bold uppercase text-[#080808]">
+              Sin convocatorias abiertas hoy
+            </h3>
+            <p className="text-xs text-neutral-500 leading-relaxed max-w-xs mx-auto">
+              Cuando dirección de carrera habilite un próximo Test o Simulacro,
+              aparecerá aquí automáticamente.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y-2 divide-black/15">
+            {datos.eventosAbiertosFuturos.map((ev) => {
+              const ins = datos.misInscripcionesMap[ev.id]
+              const invPendiente =
+                datos.invitacionesEnviadasPorEvento[ev.id]?.estado ===
+                'PENDIENTE'
+
+              return (
+                <article key={ev.id} className="py-5 first:pt-2 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-0.5 bg-[#080808] text-[#02D7E5] text-[10px] font-extrabold uppercase tracking-widest">
+                      {ev.tipo === 'TEST' ? 'Test Oficial' : 'Simulacro Oficial'}
+                    </span>
+
+                    {ins ? (
+                      <span className="px-2.5 py-0.5 bg-[#02D7E5] text-[#080808] text-[10px] font-extrabold uppercase tracking-widest inline-flex items-center gap-1">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                        <span>Inscrito</span>
+                      </span>
+                    ) : invPendiente ? (
+                      <span className="px-2.5 py-0.5 bg-neutral-200 text-[#080808] text-[10px] font-extrabold uppercase tracking-widest">
+                        Dupla Pendiente
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-500">
+                        (Abierta)
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <h3 className="font-display text-3xl font-black uppercase leading-[0.95] text-[#080808]">
+                      {ev.nombre}
+                    </h3>
+                    <p className="text-xs font-bold text-neutral-700 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-[#02A8B3] shrink-0" />
+                      <span>{formatFechaEvento12h(ev.fecha_evento)}</span>
+                    </p>
+                  </div>
+
+                  {ins ? (
+                    <div className="flex items-center justify-between pt-1 text-xs">
+                      <span className="font-bold text-neutral-700">
+                        {MODALIDADES_LABELS[ins.modalidad] || ins.modalidad}
+                        {ins.partner_nombres
+                          ? ` • con ${ins.partner_nombres}`
+                          : ''}
+                      </span>
+                      <Link
+                        href="/dashboard/competicion"
+                        className="font-extrabold uppercase tracking-wider text-[#080808] underline decoration-[#02D7E5] decoration-2 underline-offset-4"
+                      >
+                        Ver detalle
+                      </Link>
+                    </div>
+                  ) : (
+                    <Link
+                      href={`/dashboard/competicion#evento-card-${ev.id}`}
+                      className="w-full h-12 bg-[#080808] hover:bg-neutral-900 text-white font-display text-lg font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <span>Inscribirme en este Evento</span>
+                      <ArrowRight className="w-4 h-4 text-[#02D7E5]" />
+                    </Link>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </section>
 
       {/* =====================================================================
           BLOQUE 4: ACCESO AL LEADERBOARD OFICIAL (SI HAY EVENTO LIBERADO)
