@@ -16,7 +16,11 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 interface CompeticionPageProps {
-  searchParams?: Promise<{ invitacion?: string }>
+  searchParams?: Promise<{
+    invitacion?: string
+    reinvitarEvento?: string
+    modalidad?: string
+  }>
 }
 
 export default async function CompeticionPage({
@@ -24,6 +28,8 @@ export default async function CompeticionPage({
 }: CompeticionPageProps) {
   const resolvedSearch = searchParams ? await searchParams : {}
   const highlightedInvitacionId = resolvedSearch?.invitacion || null
+  const reinvitarEventoId = resolvedSearch?.reinvitarEvento || null
+  const reinvitarModalidad = resolvedSearch?.modalidad || null
 
   const supabase = await createClient()
   const {
@@ -31,7 +37,14 @@ export default async function CompeticionPage({
   } = await supabase.auth.getUser()
 
   if (!user) {
-    redirect('/login')
+    const qs = new URLSearchParams()
+    if (highlightedInvitacionId) qs.set('invitacion', highlightedInvitacionId)
+    if (reinvitarEventoId) qs.set('reinvitarEvento', reinvitarEventoId)
+    if (reinvitarModalidad) qs.set('modalidad', reinvitarModalidad)
+    const destino = qs.toString()
+      ? `/dashboard/competicion?${qs.toString()}`
+      : '/dashboard/competicion'
+    redirect(`/login?next=${encodeURIComponent(destino)}`)
   }
 
   const datos = await obtenerDatosPortalAtleta(user.id)
@@ -154,6 +167,7 @@ export default async function CompeticionPage({
         recibidas={datos.invitacionesRecibidas}
         enviadas={datos.invitacionesEnviadas}
         highlightedInvitacionId={highlightedInvitacionId}
+        origen="competicion"
       />
 
       {/* =====================================================================
@@ -165,6 +179,8 @@ export default async function CompeticionPage({
         misInvitacionesEnviadasPorEvento={datos.invitacionesEnviadasPorEvento}
         companerosPorEvento={datos.companerosDisponiblesPorEvento}
         sexoAtleta={datos.usuario?.sexo || null}
+        reinvitarEventoId={reinvitarEventoId}
+        reinvitarModalidad={reinvitarModalidad}
       />
 
       {/* =====================================================================

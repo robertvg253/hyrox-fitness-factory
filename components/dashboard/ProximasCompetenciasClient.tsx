@@ -45,6 +45,8 @@ interface ProximasCompetenciasClientProps {
   misInvitacionesEnviadasPorEvento?: Record<string, InvitacionDuplaDetalle>
   companerosPorEvento?: Record<string, AtletaCandidatoDupla[]>
   sexoAtleta: SexoAtleta | null
+  reinvitarEventoId?: string | null
+  reinvitarModalidad?: string | null
 }
 
 function normalizarTexto(raw: string): string {
@@ -378,6 +380,8 @@ export default function ProximasCompetenciasClient({
   misInvitacionesEnviadasPorEvento = {},
   companerosPorEvento,
   sexoAtleta,
+  reinvitarEventoId = null,
+  reinvitarModalidad = null,
 }: ProximasCompetenciasClientProps) {
   const router = useRouter()
 
@@ -400,6 +404,7 @@ export default function ProximasCompetenciasClient({
   const sendLockRef = useRef(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const autoReinvitarHandledRef = useRef<string | null>(null)
 
   const abrirSheetDupla = useCallback(
     (evento: Evento, modalidad: ModalidadDupla) => {
@@ -437,6 +442,69 @@ export default function ProximasCompetenciasClient({
     window.addEventListener('hyrox:abrir-sheet-dupla', handler)
     return () => window.removeEventListener('hyrox:abrir-sheet-dupla', handler)
   }, [eventosAbiertos, abrirSheetDupla])
+
+  // Auto-abrir el Bottom Sheet de selección de compañero al llegar desde /dashboard?reinvitarEvento=<evento_id>
+  useEffect(() => {
+    if (
+      !reinvitarEventoId ||
+      !sexoAtleta ||
+      autoReinvitarHandledRef.current === reinvitarEventoId
+    ) {
+      return
+    }
+
+    const ev = eventosAbiertos.find((x) => x.id === reinvitarEventoId)
+    if (!ev) return
+
+    const ins = misInscripcionesMap[ev.id]
+    const yaInscritoEv = Boolean(ins && ins.estado !== 'CANCELADA')
+    const tienePendienteEv =
+      misInvitacionesEnviadasPorEvento[ev.id]?.estado === 'PENDIENTE'
+    if (yaInscritoEv || tienePendienteEv) {
+      autoReinvitarHandledRef.current = reinvitarEventoId
+      return
+    }
+
+    const modsActivas =
+      Array.isArray(ev.modalidades_activas) && ev.modalidades_activas.length > 0
+        ? ev.modalidades_activas
+        : MODALIDADES_EVENTO.map((m) => m.code)
+
+    const modalidadesDuplaPermitidas = MODALIDADES_EVENTO.filter(
+      (m) =>
+        m.tipo === 'dupla' &&
+        modsActivas.includes(m.code) &&
+        modalidadPermitidaParaSexo(sexoAtleta, m.code)
+    ).map((m) => m.code as ModalidadDupla)
+
+    if (modalidadesDuplaPermitidas.length === 0) return
+
+    const modalidadObjetivo: ModalidadDupla =
+      reinvitarModalidad &&
+      modalidadesDuplaPermitidas.includes(reinvitarModalidad as ModalidadDupla)
+        ? (reinvitarModalidad as ModalidadDupla)
+        : modalidadesDuplaPermitidas[0]
+
+    autoReinvitarHandledRef.current = reinvitarEventoId
+
+    const timer = setTimeout(() => {
+      const targetEl = document.getElementById(`evento-card-${ev.id}`)
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+      abrirSheetDupla(ev, modalidadObjetivo)
+    }, 120)
+
+    return () => clearTimeout(timer)
+  }, [
+    reinvitarEventoId,
+    reinvitarModalidad,
+    sexoAtleta,
+    eventosAbiertos,
+    misInscripcionesMap,
+    misInvitacionesEnviadasPorEvento,
+    abrirSheetDupla,
+  ])
 
   // Fallback remoto solo si no llegaron precargados companerosPorEvento desde el Server Component
   const tienePrecargaLocal = Boolean(

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
+import { sanitizeNextPath } from '@/src/utils/safeRedirect'
 
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -49,8 +50,24 @@ export async function proxy(request: NextRequest) {
       .maybeSingle()
 
     const rol = (usuario?.rol || '').toLowerCase().trim()
-    url.pathname = rol === 'admin' ? '/admin/dashboard' : '/dashboard'
-    return NextResponse.redirect(url)
+    if (rol === 'admin') {
+      const adminUrl = request.nextUrl.clone()
+      adminUrl.pathname = '/admin/dashboard'
+      adminUrl.search = ''
+      return NextResponse.redirect(adminUrl)
+    }
+
+    const nextParam =
+      url.searchParams.get('next') || url.searchParams.get('redirectTo')
+    const safeNext = sanitizeNextPath(nextParam, '/dashboard')
+    if (safeNext) {
+      return NextResponse.redirect(new URL(safeNext, request.url))
+    }
+
+    const dashUrl = request.nextUrl.clone()
+    dashUrl.pathname = '/dashboard'
+    dashUrl.search = ''
+    return NextResponse.redirect(dashUrl)
   }
 
   // ==========================================
@@ -95,8 +112,14 @@ export async function proxy(request: NextRequest) {
   // ==========================================
   if (isClientRoute) {
     if (!user) {
-      url.pathname = '/login'
-      return NextResponse.redirect(url)
+      const destinoOriginal = `${pathname}${url.search}`
+      const loginUrl = request.nextUrl.clone()
+      loginUrl.pathname = '/login'
+      loginUrl.search = ''
+      if (destinoOriginal && destinoOriginal !== '/dashboard') {
+        loginUrl.searchParams.set('next', destinoOriginal)
+      }
+      return NextResponse.redirect(loginUrl)
     }
 
     return supabaseResponse

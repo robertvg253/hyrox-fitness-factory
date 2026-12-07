@@ -1,11 +1,12 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Loader2, ArrowRight, ShieldCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { iniciarSesionUsuario } from '@/app/auth/actions'
+import { sanitizeNextPath } from '@/src/utils/safeRedirect'
 import PasswordInput from '@/components/ui/PasswordInput'
 import FitnessFactoryLogo from '@/components/brand/FitnessFactoryLogo'
 import EditorialFooter from '@/components/brand/EditorialFooter'
@@ -16,6 +17,18 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [identificador, setIdentificador] = useState('')
   const [password, setPassword] = useState('')
+  const [nextPath, setNextPath] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const rawNext = params.get('next') || params.get('redirectTo')
+    setNextPath(sanitizeNextPath(rawNext, '/dashboard'))
+  }, [])
+
+  const esEnlaceInvitacion = Boolean(
+    nextPath && nextPath.includes('invitacion=')
+  )
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -37,7 +50,23 @@ export default function LoginPage() {
       }
 
       toast.success('¡Bienvenido a la pista!')
-      router.push(res.redirectUrl || res.redirect || '/dashboard')
+
+      const currentParams =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search)
+          : null
+      const safeNext =
+        sanitizeNextPath(
+          currentParams?.get('next') || currentParams?.get('redirectTo'),
+          '/dashboard'
+        ) || nextPath
+
+      const destinoFinal =
+        res.rol !== 'admin' && safeNext
+          ? safeNext
+          : res.redirectUrl || res.redirect || '/dashboard'
+
+      router.push(destinoFinal)
       router.refresh()
     } catch {
       toast.error('Credenciales inválidas.')
@@ -99,6 +128,12 @@ export default function LoginPage() {
         ===================================================================== */}
         <section className="flex-1 bg-white text-[#080808] px-5 sm:px-7 py-8 flex flex-col justify-between">
           <form onSubmit={handleLoginSubmit} className="space-y-6">
+            {esEnlaceInvitacion && (
+              <div className="p-3.5 bg-[#02D7E5]/15 border-l-4 border-[#02D7E5] text-xs font-bold text-[#080808] leading-relaxed">
+                Inicia sesión con tu cuenta de atleta para ir directamente a
+                aceptar o rechazar tu invitación de dupla.
+              </div>
+            )}
             {/* Correo Electrónico */}
             <div className="space-y-2">
               <label

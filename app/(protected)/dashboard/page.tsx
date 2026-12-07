@@ -1,10 +1,11 @@
 import { createClient } from '@/src/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowRight, Trophy, Clock, Flame, Users, Calendar, Check, Search } from 'lucide-react'
+import { ArrowRight, Trophy, Clock, Flame, Calendar, Check, Search } from 'lucide-react'
 import { obtenerDatosPortalAtleta } from '@/src/lib/atleta-data'
 import { formatFechaEvento12h, formatHora12h } from '@/src/utils/time'
 import { MODALIDADES_LABELS } from '@/src/types'
+import BandejaInvitacionesDupla from '@/components/dashboard/BandejaInvitacionesDupla'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -25,10 +26,9 @@ export default async function DashboardPage() {
     : 'ATLETA'
 
   const { proximaAsignacion } = datos
-  const recibidasPendientes = datos.invitacionesRecibidas.filter(
-    (inv) => inv.estado === 'PENDIENTE'
-  )
-  const primeraInvitacionPendiente = recibidasPendientes[0] || null
+  const tieneInvitaciones =
+    datos.invitacionesRecibidas.length > 0 ||
+    datos.invitacionesEnviadas.length > 0
 
   const ultimasMarcas = datos.historialCompleto
     .filter((h) => h.tiempoMs && h.tiempoMs > 0)
@@ -147,42 +147,15 @@ export default async function DashboardPage() {
       </section>
 
       {/* =====================================================================
-          BLOQUE 2: BANNER COMPACTO SOLO SI HAY INVITACIÓN RECIBIDA PENDIENTE
-          (Al tocarlo lleva directo a /dashboard/competicion?invitacion=<id>)
+          BLOQUE 2: BANDEJA COMPLETA DE INVITACIONES DE DUPLA
+          (Solo se renderiza cuando exista al menos una invitación activa/visible)
       ===================================================================== */}
-      {primeraInvitacionPendiente && (
-        <Link
-          href={`/dashboard/competicion?invitacion=${encodeURIComponent(
-            primeraInvitacionPendiente.id
-          )}`}
-          className="block bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-[#080808] px-5 py-4 border-b-2 border-[#080808] transition-colors"
-        >
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-[#080808] shrink-0" />
-                <span className="text-[10px] font-black uppercase tracking-[0.18em] text-[#080808]">
-                  (
-                  {recibidasPendientes.length === 1
-                    ? 'Invitación de Dupla Pendiente'
-                    : `${recibidasPendientes.length} Invitaciones de Dupla Pendientes`}
-                  )
-                </span>
-              </div>
-              <p className="font-display text-2xl font-black uppercase leading-none text-[#080808] truncate">
-                {primeraInvitacionPendiente.eventoNombre}
-              </p>
-              <p className="text-xs font-bold text-[#080808]/85 truncate">
-                {primeraInvitacionPendiente.remitenteNombre} te invitó • Toca
-                para responder
-              </p>
-            </div>
-
-            <div className="w-10 h-10 bg-[#080808] text-[#02D7E5] flex items-center justify-center shrink-0">
-              <ArrowRight className="w-5 h-5" />
-            </div>
-          </div>
-        </Link>
+      {tieneInvitaciones && (
+        <BandejaInvitacionesDupla
+          recibidas={datos.invitacionesRecibidas}
+          enviadas={datos.invitacionesEnviadas}
+          origen="dashboard"
+        />
       )}
 
       {/* =====================================================================

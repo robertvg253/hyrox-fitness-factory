@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useState, useRef } from 'react'
-import { useRouter } from 'next/navigation'
+import React, { useState, useRef, useEffect } from 'react'
+import { useRouter, usePathname } from 'next/navigation'
 import toast from 'react-hot-toast'
 import {
   Check,
@@ -42,29 +42,35 @@ interface BandejaInvitacionesDuplaProps {
   recibidas: InvitacionDuplaDetalle[]
   enviadas: InvitacionDuplaDetalle[]
   highlightedInvitacionId?: string | null
+  origen?: 'dashboard' | 'competicion'
 }
 
 /**
- * Bandeja de Invitaciones de Dupla — Uso exclusivo dentro de /dashboard/competicion.
- * Las confirmaciones de Aceptar y Rechazar utilizan Bottom Sheets mobile-first (~45%-50% de altura).
+ * Bandeja de Invitaciones de Dupla — Reutilizable en /dashboard y /dashboard/competicion.
+ * Las confirmaciones de Aceptar, Rechazar y Cancelar utilizan Bottom Sheets mobile-first (~45%-50% de altura).
  */
 export default function BandejaInvitacionesDupla({
   recibidas,
   enviadas,
   highlightedInvitacionId,
+  origen,
 }: BandejaInvitacionesDuplaProps) {
   const router = useRouter()
+  const pathname = usePathname()
+  const esDashboardInicio =
+    origen === 'dashboard' || (!origen && pathname === '/dashboard')
 
   const [isConfirmOpen, setIsConfirmOpen] = useState(false)
   const [confirmSheet, setConfirmSheet] = useState<{
-    tipo: 'ACEPTAR' | 'RECHAZAR'
+    tipo: 'ACEPTAR' | 'RECHAZAR' | 'CANCELAR'
     invitacion: InvitacionDuplaDetalle
   } | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const lockRef = useRef(false)
+  const scrolledHighlightRef = useRef<string | null>(null)
 
   const abrirConfirmSheet = (
-    tipo: 'ACEPTAR' | 'RECHAZAR',
+    tipo: 'ACEPTAR' | 'RECHAZAR' | 'CANCELAR',
     invitacion: InvitacionDuplaDetalle
   ) => {
     setConfirmSheet({ tipo, invitacion })
@@ -74,6 +80,20 @@ export default function BandejaInvitacionesDupla({
   const cerrarConfirmSheet = () => {
     if (!isProcessing) setIsConfirmOpen(false)
   }
+
+  useEffect(() => {
+    if (
+      !highlightedInvitacionId ||
+      scrolledHighlightRef.current === highlightedInvitacionId
+    ) {
+      return
+    }
+    const el = document.getElementById(`invitacion-${highlightedInvitacionId}`)
+    if (el) {
+      scrolledHighlightRef.current = highlightedInvitacionId
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [highlightedInvitacionId])
 
   const recibidasPendientes = recibidas.filter((i) => i.estado === 'PENDIENTE')
   const enviadasVisibles = enviadas.filter((i) => i.estado !== 'CANCELADA')
@@ -98,7 +118,7 @@ export default function BandejaInvitacionesDupla({
         } else {
           toast.error(res.error || 'No se pudo aceptar la invitación.')
         }
-      } else {
+      } else if (tipo === 'RECHAZAR') {
         const res = await rechazarInvitacionDuplaAction(invitacion.id)
         if (res.success) {
           toast.success('Invitación rechazada.')
@@ -106,6 +126,17 @@ export default function BandejaInvitacionesDupla({
           router.refresh()
         } else {
           toast.error(res.error || 'No se pudo rechazar la invitación.')
+        }
+      } else {
+        const res = await cancelarInvitacionDuplaAction(invitacion.id)
+        if (res.success) {
+          toast.success(
+            'Invitación cancelada. Ya puedes invitar a otro compañero en este evento.'
+          )
+          setIsConfirmOpen(false)
+          router.refresh()
+        } else {
+          toast.error(res.error || 'No se pudo cancelar la invitación.')
         }
       }
     } catch {
@@ -116,33 +147,20 @@ export default function BandejaInvitacionesDupla({
     }
   }
 
-  const handleCancelarEnviada = async (invitacionId: string) => {
-    if (lockRef.current || isProcessing) return
-    lockRef.current = true
-    setIsProcessing(true)
-    try {
-      const res = await cancelarInvitacionDuplaAction(invitacionId)
-      if (res.success) {
-        toast.success(
-          'Invitación cancelada. Ya puedes invitar a otro compañero en este evento.'
-        )
-        router.refresh()
-      } else {
-        toast.error(res.error || 'No se pudo cancelar.')
-      }
-    } catch {
-      toast.error('Error de red.')
-    } finally {
-      setIsProcessing(false)
-      lockRef.current = false
-    }
-  }
-
   const handleInvitarOtroEnEvento = (
     eventoId: string,
     modalidad: ModalidadDupla
   ) => {
-    // Dispara evento para abrir directamente el Bottom Sheet de selección de compañero en ese evento
+    if (esDashboardInicio) {
+      router.push(
+        `/dashboard/competicion?reinvitarEvento=${encodeURIComponent(
+          eventoId
+        )}&modalidad=${encodeURIComponent(modalidad)}#evento-card-${eventoId}`
+      )
+      return
+    }
+
+    // En /dashboard/competicion: abrir directamente el Bottom Sheet de selección de compañero en ese evento
     if (typeof window !== 'undefined') {
       const targetEl = document.getElementById(`evento-card-${eventoId}`)
       if (targetEl) {
@@ -307,7 +325,7 @@ export default function BandejaInvitacionesDupla({
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleCancelarEnviada(inv.id)}
+                          onClick={() => abrirConfirmSheet('CANCELAR', inv)}
                           disabled={isProcessing}
                           className="text-xs font-extrabold uppercase tracking-wider text-red-600 underline underline-offset-4 cursor-pointer shrink-0"
                         >
@@ -364,6 +382,8 @@ export default function BandejaInvitacionesDupla({
         title={
           confirmSheet?.tipo === 'ACEPTAR'
             ? 'ACEPTAR INVITACIÓN'
+            : confirmSheet?.tipo === 'CANCELAR'
+            ? 'CANCELAR INVITACIÓN'
             : 'RECHAZAR INVITACIÓN'
         }
         footer={
@@ -375,7 +395,7 @@ export default function BandejaInvitacionesDupla({
                 disabled={isProcessing}
                 className="px-5 h-12 border border-white/25 text-white hover:border-white text-xs font-extrabold uppercase tracking-wider cursor-pointer disabled:opacity-40"
               >
-                Cancelar
+                Volver
               </button>
 
               <button
@@ -397,6 +417,11 @@ export default function BandejaInvitacionesDupla({
                   <>
                     <Check className="w-4 h-4 stroke-[3]" />
                     <span>Confirmar y Aceptar</span>
+                  </>
+                ) : confirmSheet.tipo === 'CANCELAR' ? (
+                  <>
+                    <X className="w-4 h-4 stroke-[3]" />
+                    <span>Sí, Cancelar</span>
                   </>
                 ) : (
                   <>
@@ -454,6 +479,30 @@ export default function BandejaInvitacionesDupla({
                 {confirmSheet.invitacion.eventoNombre}
               </strong>{' '}
               quedará rechazada y ninguno de los dos quedará inscrito.
+            </p>
+          </div>
+        )}
+
+        {confirmSheet?.tipo === 'CANCELAR' && (
+          <div className="space-y-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-red-600 shrink-0 mt-0.5" />
+              <p className="text-base font-bold text-[#080808] leading-relaxed">
+                ¿Estás seguro que quieres cancelar la invitación enviada a{' '}
+                <span className="underline decoration-red-500 decoration-2 underline-offset-4">
+                  {confirmSheet.invitacion.destinatarioNombre}
+                </span>
+                ?
+              </p>
+            </div>
+
+            <p className="text-xs text-neutral-600 leading-relaxed">
+              Al cancelar podrás invitar a otro compañero o inscribirte de forma
+              individual en{' '}
+              <strong className="text-[#080808]">
+                {confirmSheet.invitacion.eventoNombre}
+              </strong>
+              .
             </p>
           </div>
         )}

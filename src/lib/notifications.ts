@@ -188,7 +188,14 @@ export async function enviarCorreoRespuestaDupla(params: {
 }) {
   try {
     const baseUrl = getAppBaseUrl()
-    const competicionUrl = `${baseUrl}/dashboard/competicion`
+    const competicionUrl =
+      params.decision === 'RECHAZADA'
+        ? `${baseUrl}/dashboard/competicion?reinvitarEvento=${encodeURIComponent(
+            params.evento.id
+          )}&modalidad=${encodeURIComponent(params.modalidad)}#evento-card-${
+            params.evento.id
+          }`
+        : `${baseUrl}/dashboard/competicion`
 
     const { subject, html, text } = buildRespuestaDuplaEmail({
       decision: params.decision,
