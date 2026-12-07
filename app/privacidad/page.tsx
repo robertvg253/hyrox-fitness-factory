@@ -1,9 +1,9 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { ArrowLeft, ShieldCheck } from 'lucide-react'
-import PoliticasPrivacidadContent, {
-  POLITICA_PRIVACIDAD_VERSION,
-} from '@/components/legal/PoliticasPrivacidadContent'
+import PoliticasPrivacidadContent from '@/components/legal/PoliticasPrivacidadContent'
+import FitnessFactoryLogo from '@/components/brand/FitnessFactoryLogo'
+import EditorialFooter from '@/components/brand/EditorialFooter'
 
 export const metadata: Metadata = {
   title: 'Políticas de Privacidad | Hyrox Fitness Factory',
@@ -32,9 +32,7 @@ export default function PrivacidadPage() {
               <span>Volver al Registro</span>
             </Link>
 
-            <span className="text-[11px] font-bold uppercase tracking-widest text-[#02D7E5]">
-              (Legal • {POLITICA_PRIVACIDAD_VERSION})
-            </span>
+            <FitnessFactoryLogo tone="onDark" size="sm" priority />
           </div>
 
           <div className="space-y-4">
@@ -87,6 +85,10 @@ export default function PrivacidadPage() {
           </Link>
         </div>
       </section>
+
+      <div className="max-w-2xl mx-auto w-full">
+        <EditorialFooter showPrivacyLink={false} />
+      </div>
     </main>
   )
 }

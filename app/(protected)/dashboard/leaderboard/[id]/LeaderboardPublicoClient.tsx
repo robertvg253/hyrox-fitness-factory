@@ -499,13 +499,16 @@ export default function LeaderboardPublicoClient({
                                   S/D
                                 </span>
                               )}
-                              <span
-                                className={`font-semibold text-xs leading-tight ${
-                                  esYo ? 'text-[#02D7E5]' : 'text-white'
+                              <Link
+                                href={`/dashboard/atletas/${item.usuarioId}`}
+                                className={`font-semibold text-xs leading-tight hover:underline underline-offset-2 transition-colors ${
+                                  esYo
+                                    ? 'text-[#02D7E5]'
+                                    : 'text-white hover:text-[#02D7E5]'
                                 }`}
                               >
                                 {item.nombres}
-                              </span>
+                              </Link>
                               {esYo && (
                                 <span className="px-1.5 py-0.2 rounded bg-[#02D7E5] text-black font-extrabold text-[9px] uppercase tracking-wide">
                                   Tú

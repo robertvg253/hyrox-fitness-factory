@@ -1,8 +1,9 @@
 'use client'
 
-import React, { useState, useMemo, useRef } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toggleTablaLiberadaEventoAction } from '../eventos/actions'
+import InlineTiempoCell from '@/components/admin/InlineTiempoCell'
 import toast from 'react-hot-toast'
 import {
   Trophy,
@@ -21,7 +22,7 @@ import {
   Medal,
   Calendar,
   Filter,
-  Timer,
+  Pencil,
 } from 'lucide-react'
 import {
   Categoria,
@@ -31,7 +32,7 @@ import {
   MODALIDADES_EVENTO,
   MODALIDADES_LABELS,
 } from '@/src/types'
-import { formatMsToTime, formatHora12h } from '@/src/utils/time'
+import { formatDiffMs, formatHora12h } from '@/src/utils/time'
 
 export interface AtletaLeaderboardItem {
   id: string
@@ -94,10 +95,17 @@ export default function LeaderboardOficialClient({
     )
   }, [eventosVisibles, selectedEventoId, eventos])
 
+  const [itemsPorEventoLocal, setItemsPorEventoLocal] =
+    useState<Record<string, AtletaLeaderboardItem[]>>(itemsPorEvento)
+
+  useEffect(() => {
+    setItemsPorEventoLocal(itemsPorEvento)
+  }, [itemsPorEvento])
+
   const items = useMemo(() => {
     if (!eventoActual) return []
-    return itemsPorEvento[eventoActual.id] || []
-  }, [eventoActual, itemsPorEvento])
+    return itemsPorEventoLocal[eventoActual.id] || []
+  }, [eventoActual, itemsPorEventoLocal])
 
   // Pestaña activa de Modalidad / Categoría
   const [activeTab, setActiveTab] = useState<string>('overall_individual')
@@ -420,6 +428,13 @@ export default function LeaderboardOficialClient({
                 ESTADO: RANKING OCULTO
               </span>
             )}
+
+            {eventoActual?.estado === 'FINALIZADO' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                <Pencil className="w-3 h-3" />
+                MODO CORRECCIÓN POST-PUBLICACIÓN
+              </span>
+            )}
           </div>
 
           <h2 className="text-2xl font-bold text-white tracking-tight">
@@ -698,23 +713,44 @@ export default function LeaderboardOficialClient({
                         {item.promedioFormato}
                       </td>
 
-                      {/* Tiempo Final Oficial en HH:MM:SS.mmm */}
+                      {/* Tiempo Final Oficial en HH:MM:SS.mmm (Edición inline directa) */}
                       <td className="py-3.5 px-4 text-center">
-                        {tieneTiempo ? (
-                          <span
-                            className={`inline-block px-3 py-1 rounded-xl font-mono font-bold text-xs tracking-wider ${
-                              esPodio
-                                ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                                : 'bg-[#02D7E5]/15 text-[#02D7E5] border border-[#02D7E5]/30'
-                            }`}
-                          >
-                            {formatMsToTime(item.tiempoMs)}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-xl bg-red-500/10 border border-red-500/25 text-red-400 font-bold text-xs tracking-wider">
-                            DNF
-                          </span>
-                        )}
+                        <InlineTiempoCell
+                          eventoId={item.eventoId}
+                          usuarioId={item.usuarioId}
+                          atletaNombre={item.nombres}
+                          modalidad={item.modalidad}
+                          tiempoMs={item.tiempoMs}
+                          dorsal={item.dorsal}
+                          heatAsignado={item.heatAsignado}
+                          partnerNombres={item.partnerNombres}
+                          esPodio={esPodio}
+                          emptyLabel="DNF"
+                          emptyVariant="dnf"
+                          onSaved={(nuevoTiempoMs, nuevoFormato) => {
+                            setItemsPorEventoLocal((prev) => {
+                              const listaEvento = prev[item.eventoId] || []
+                              return {
+                                ...prev,
+                                [item.eventoId]: listaEvento.map((row) => {
+                                  if (row.usuarioId !== item.usuarioId) return row
+                                  const diff =
+                                    row.promedioMs > 0
+                                      ? nuevoTiempoMs - row.promedioMs
+                                      : null
+                                  return {
+                                    ...row,
+                                    tiempoMs: nuevoTiempoMs,
+                                    tiempoFormato: nuevoFormato,
+                                    diferenciaMs: diff,
+                                    diferenciaTexto: formatDiffMs(diff),
+                                  }
+                                }),
+                              }
+                            })
+                            router.refresh()
+                          }}
+                        />
                       </td>
 
                       {/* Diferencia vs Promedio */}

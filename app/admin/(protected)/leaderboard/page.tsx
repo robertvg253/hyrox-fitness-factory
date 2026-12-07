@@ -1,7 +1,9 @@
-import { createClient } from '@/src/utils/supabase/server'
-import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
+import {
+  verificarAdminAutenticado,
+  getSupabaseAdminClient,
+} from '@/src/lib/admin-auth'
 import LeaderboardOficialClient, {
   AtletaLeaderboardItem,
 } from './LeaderboardOficialClient'
@@ -96,21 +98,13 @@ export default async function LeaderboardPage({ searchParams }: PageProps) {
   const resolvedSearch = searchParams ? await searchParams : {}
   const initialEventoId = resolvedSearch?.eventoId || null
 
-  const supabase = await createClient()
-
-  // 1. Validar autenticación de administrador
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
+  // 1. Validar autenticación y rol de administrador
+  const auth = await verificarAdminAutenticado()
+  if (!auth.ok) {
     redirect('/admin/login')
   }
 
-  const supabaseAdmin = createAdminClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  )
+  const supabaseAdmin = getSupabaseAdminClient()
 
   // 2. ÚNICA FUENTE DE VERDAD: Consultar todos los eventos desde public.eventos (excluyendo ARCHIVADO)
   const { data: eventosData } = await supabaseAdmin

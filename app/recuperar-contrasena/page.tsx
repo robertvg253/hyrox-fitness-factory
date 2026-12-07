@@ -9,12 +9,13 @@ import {
   Check,
   AlertCircle,
   Loader2,
-  Eye,
-  EyeOff,
   Mail,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { createClient } from '@/src/utils/supabase/client'
+import PasswordInput from '@/components/ui/PasswordInput'
+import FitnessFactoryLogo from '@/components/brand/FitnessFactoryLogo'
+import EditorialFooter from '@/components/brand/EditorialFooter'
 
 function RecuperarContrasenaContent() {
   const router = useRouter()
@@ -31,7 +32,6 @@ function RecuperarContrasenaContent() {
   // Paso 2: Definir nueva contraseña (tras volver desde el link del correo)
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
   const [claveActualizada, setClaveActualizada] = useState(false)
 
   const [isLoading, setIsLoading] = useState(false)
@@ -145,9 +145,10 @@ function RecuperarContrasenaContent() {
 
               <Link
                 href="/"
-                className="font-display text-lg font-black uppercase tracking-wider text-white"
+                className="flex items-center gap-2"
+                aria-label="Hyrox Fitness Factory"
               >
-                HYROX <span className="text-[#02D7E5]">FACTORY</span>
+                <FitnessFactoryLogo tone="onDark" size="sm" priority />
               </Link>
 
               <span className="text-[11px] font-bold uppercase tracking-widest text-[#02D7E5]">
@@ -218,30 +219,14 @@ function RecuperarContrasenaContent() {
                     >
                       Nueva Contraseña
                     </label>
-                    <div className="relative">
-                      <input
-                        id="nueva-clave"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        required
-                        placeholder="Mínimo 8 caracteres"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        className="w-full h-14 pl-4 pr-12 bg-neutral-100 border-b-2 border-[#080808] text-base font-semibold text-[#080808] placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-[#02D7E5]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        aria-label="Mostrar contraseña"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-neutral-600 hover:text-[#080808] cursor-pointer"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="w-5 h-5" />
-                        ) : (
-                          <Eye className="w-5 h-5" />
-                        )}
-                      </button>
-                    </div>
+                    <PasswordInput
+                      id="nueva-clave"
+                      autoComplete="new-password"
+                      required
+                      placeholder="Mínimo 8 caracteres"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
                   </div>
 
                   <div className="space-y-1.5">
@@ -251,15 +236,13 @@ function RecuperarContrasenaContent() {
                     >
                       Confirmar Contraseña
                     </label>
-                    <input
+                    <PasswordInput
                       id="confirmar-clave"
-                      type={showPassword ? 'text' : 'password'}
                       autoComplete="new-password"
                       required
                       placeholder="Repite la nueva contraseña"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
-                      className="w-full h-14 px-4 bg-neutral-100 border-b-2 border-[#080808] text-base font-semibold text-[#080808] placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-[#02D7E5]"
                     />
                   </div>
 
@@ -385,6 +368,8 @@ function RecuperarContrasenaContent() {
             </Link>
           </footer>
         </section>
+
+        <EditorialFooter />
       </div>
     </main>
   )

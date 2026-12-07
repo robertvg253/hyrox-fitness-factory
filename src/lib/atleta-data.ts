@@ -32,6 +32,19 @@ export interface MarcaHistorialDeportivo {
   esPR: boolean
 }
 
+export interface ProximaAsignacionPista {
+  eventoId: string
+  eventoNombre: string
+  eventoTipo: 'TEST' | 'SIMULACRO'
+  eventoFecha: string
+  modalidad: ModalidadEvento
+  modalidadLabel: string
+  heatAsignado: string | null
+  salidaAsignada: string | null
+  dorsal: string | null
+  partnerNombres: string | null
+}
+
 export interface DatosPortalAtleta {
   usuario: {
     id: string
@@ -54,32 +67,127 @@ export interface DatosPortalAtleta {
   promedioMs: number
   promedioFormateado: string
   eventosCompletados: number
-  asignacionActiva: {
-    eventoNombre: string | null
-    modalidadLabel: string | null
-    heatAsignado: string | null
-    salidaAsignada: string | null
-    dorsal: string | null
-    partnerNombres: string | null
-    ultimoTiempoMs: number | null
+  /** Exclusivamente el próximo evento futuro activo (LIMIT 1, ASC). Null si no tiene inscripción futura activa. */
+  proximaAsignacion: ProximaAsignacionPista | null
+  ultimoTiempoMs: number | null
+}
+
+/**
+ * Consulta canónica de eventos disponibles para inscripción:
+ * estrictamente estado = 'INSCRIPCIONES_ABIERTAS' Y fecha_evento >= now(), ordenados por fecha ASC.
+ */
+export async function obtenerEventosAbiertosFuturos(): Promise<Evento[]> {
+  const supabaseAdmin = getAdminClient()
+  const ahoraIso = new Date().toISOString()
+  const ahoraMs = Date.now()
+
+  const { data } = await supabaseAdmin
+    .from('eventos')
+    .select('*')
+    .eq('estado', 'INSCRIPCIONES_ABIERTAS')
+    .gte('fecha_evento', ahoraIso)
+    .order('fecha_evento', { ascending: true })
+
+  return (data || [])
+    .filter((ev: any) => {
+      if (!ev.fecha_evento) return false
+      const ms = new Date(ev.fecha_evento).getTime()
+      return Number.isFinite(ms) && ms >= ahoraMs
+    })
+    .map((ev: any) => ({
+      id: ev.id,
+      nombre: ev.nombre,
+      tipo: ev.tipo === 'TEST' ? 'TEST' : 'SIMULACRO',
+      estado: ev.estado,
+      fecha_evento: ev.fecha_evento,
+      modalidades_activas: Array.isArray(ev.modalidades_activas)
+        ? ev.modalidades_activas
+        : ALL_MODALIDADES,
+      descripcion: ev.descripcion || null,
+      ubicacion: ev.ubicacion || null,
+      tabla_liberada: Boolean(ev.tabla_liberada),
+      heats_liberados: Boolean(ev.heats_liberados),
+      created_at: ev.created_at,
+    }))
+}
+
+/**
+ * Consulta estricta de "Asignación de Pista" para un atleta:
+ * - Solo inscripciones del atleta asociadas a eventos con fecha_evento >= now()
+ *   y estado distinto de 'FINALIZADO' y 'ARCHIVADO'.
+ * - Ordenado ascendente por fecha_evento (el más próximo primero), LIMIT 1.
+ * - Retorna null si no existe inscripción en ningún evento futuro activo.
+ */
+export async function obtenerProximaAsignacionPista(
+  userId: string
+): Promise<ProximaAsignacionPista | null> {
+  const supabaseAdmin = getAdminClient()
+  const ahoraIso = new Date().toISOString()
+  const ahoraMs = Date.now()
+
+  const { data, error } = await supabaseAdmin
+    .from('inscripciones_eventos')
+    .select(
+      'evento_id, modalidad, heat_asignado, salida_asignada, dorsal, partner_nombres, estado, eventos:evento_id!inner(id, nombre, tipo, estado, fecha_evento)'
+    )
+    .eq('usuario_id', userId)
+    .neq('estado', 'CANCELADA')
+    .gte('eventos.fecha_evento', ahoraIso)
+    .not('eventos.estado', 'in', '("FINALIZADO","ARCHIVADO")')
+
+  if (error || !data || data.length === 0) {
+    return null
+  }
+
+  // Filtrado defensivo en memoria y ordenamiento estricto ASC por fecha_evento -> tomar LIMIT 1
+  const candidatas = data
+    .map((row: any) => {
+      const ev = Array.isArray(row.eventos) ? row.eventos[0] : row.eventos
+      if (!ev || !ev.fecha_evento) return null
+      if (ev.estado === 'FINALIZADO' || ev.estado === 'ARCHIVADO') return null
+      const fechaMs = new Date(ev.fecha_evento).getTime()
+      if (!Number.isFinite(fechaMs) || fechaMs < ahoraMs) return null
+      return { row, ev, fechaMs }
+    })
+    .filter(
+      (item): item is { row: any; ev: any; fechaMs: number } => item !== null
+    )
+    .sort((a, b) => a.fechaMs - b.fechaMs)
+
+  const proxima = candidatas[0]
+  if (!proxima) return null
+
+  const mod = proxima.row.modalidad as ModalidadEvento
+  return {
+    eventoId: proxima.ev.id,
+    eventoNombre: proxima.ev.nombre,
+    eventoTipo: proxima.ev.tipo === 'TEST' ? 'TEST' : 'SIMULACRO',
+    eventoFecha: proxima.ev.fecha_evento,
+    modalidad: mod,
+    modalidadLabel: MODALIDADES_LABELS[mod] || mod,
+    heatAsignado: proxima.row.heat_asignado || null,
+    salidaAsignada: proxima.row.salida_asignada || null,
+    dorsal: proxima.row.dorsal || null,
+    partnerNombres: proxima.row.partner_nombres || null,
   }
 }
 
 /**
  * Carga consolidada del Portal del Atleta:
  * - Filtra estrictamente eventos con estado = 'INSCRIPCIONES_ABIERTAS' Y fecha_evento >= ahora.
+ * - Calcula proximaAsignacion estrictamente para el próximo evento futuro activo (LIMIT 1).
  * - Incluye N Tests Y N Simulacros en métricas e historial completo.
- * - Carga invitaciones de dupla recibidas y enviadas.
  */
 export async function obtenerDatosPortalAtleta(
   userId: string
 ): Promise<DatosPortalAtleta> {
   const supabaseAdmin = getAdminClient()
-  const ahoraMs = Date.now()
 
   const [
     { data: usuarioData },
     { data: eventosData },
+    eventosAbiertosFuturos,
+    proximaAsignacion,
     { data: misInscripciones },
     { data: resultadosAtleta },
     { data: tiemposHist },
@@ -96,6 +204,8 @@ export async function obtenerDatosPortalAtleta(
       .select('*')
       .neq('estado', 'ARCHIVADO')
       .order('fecha_evento', { ascending: true }),
+    obtenerEventosAbiertosFuturos(),
+    obtenerProximaAsignacionPista(userId),
     supabaseAdmin
       .from('inscripciones_eventos')
       .select('*')
@@ -141,14 +251,6 @@ export async function obtenerDatosPortalAtleta(
   const eventosMap = new Map<string, Evento>(
     todosEventos.map((e) => [e.id, e])
   )
-
-  // BUGFIX CRÍTICO: Solo eventos con INSCRIPCIONES_ABIERTAS Y fecha_evento >= momento actual
-  const eventosAbiertosFuturos = todosEventos.filter((ev) => {
-    if (ev.estado !== 'INSCRIPCIONES_ABIERTAS') return false
-    if (!ev.fecha_evento) return false
-    const ms = new Date(ev.fecha_evento).getTime()
-    return Number.isFinite(ms) && ms >= ahoraMs
-  })
 
   // Evento más reciente con leaderboard liberado
   const eventosOrdenDesc = [...todosEventos].sort((a, b) => {
@@ -213,7 +315,6 @@ export async function obtenerDatosPortalAtleta(
     }
     if (inv.remitente_id === userId) {
       invitacionesEnviadas.push(detalle)
-      // Priorizar PENDIENTE para el estado de la tarjeta del evento
       const prev = invitacionesEnviadasPorEvento[inv.evento_id]
       if (!prev || detalle.estado === 'PENDIENTE') {
         invitacionesEnviadasPorEvento[inv.evento_id] = detalle
@@ -226,7 +327,6 @@ export async function obtenerDatosPortalAtleta(
   // ============================================================================
   const historialMap = new Map<string, MarcaHistorialDeportivo>()
 
-  // 1. Resultados oficiales en public.resultados_eventos (TESTS y SIMULACROS)
   ;(resultadosAtleta || []).forEach((r: any) => {
     const evRel = Array.isArray(r.eventos) ? r.eventos[0] : r.eventos
     const evObj = evRel || eventosMap.get(r.evento_id)
@@ -251,7 +351,6 @@ export async function obtenerDatosPortalAtleta(
     })
   })
 
-  // 2. Participaciones legacy en public.participantes_simulacion (si no estaban ya)
   ;(partLegacy || []).forEach((p: any) => {
     const evId = p.evento_id || p.simulacion_id
     const key = evId ? `ev:${evId}` : `part:${p.id}`
@@ -283,7 +382,6 @@ export async function obtenerDatosPortalAtleta(
     }
   })
 
-  // 3. Tiempos históricos en public.tiempos_historicos (N Tests)
   ;(tiemposHist || []).forEach((t: any, idx: number) => {
     const ms = resolveTiempoMs(t.tiempo_ms, t.tiempo_segundos)
     if (!ms || ms <= 0) return
@@ -311,7 +409,6 @@ export async function obtenerDatosPortalAtleta(
     }
   })
 
-  // 4. Inscripciones sin resultado todavía (aparecen como INSCRITO en el historial)
   Object.values(misInscripcionesMap).forEach((ins) => {
     const key = `ev:${ins.evento_id}`
     if (!historialMap.has(key)) {
@@ -323,8 +420,7 @@ export async function obtenerDatosPortalAtleta(
         nombre: evObj.nombre,
         tipo: evObj.tipo,
         fecha: evObj.fecha_evento || ins.created_at || null,
-        modalidadLabel:
-          MODALIDADES_LABELS[ins.modalidad] || ins.modalidad,
+        modalidadLabel: MODALIDADES_LABELS[ins.modalidad] || ins.modalidad,
         tiempoMs: null,
         tiempoFormato: '--:--:--.---',
         estado: 'INSCRITO',
@@ -339,7 +435,6 @@ export async function obtenerDatosPortalAtleta(
     return tB - tA
   })
 
-  // Cálculos consolidados (Tests + Simulacros completados con tiempo válido)
   const tiemposValidosMs = historialCompleto
     .map((h) => h.tiempoMs)
     .filter((ms): ms is number => typeof ms === 'number' && ms > 0)
@@ -358,28 +453,6 @@ export async function obtenerDatosPortalAtleta(
       h.esPR = true
     }
   })
-
-  // Asignación activa de pista (priorizar inscripción en evento próximo o con heat)
-  const inscripcionesOrdenadas = Object.values(misInscripcionesMap).sort(
-    (a, b) => {
-      const evA = eventosMap.get(a.evento_id)
-      const evB = eventosMap.get(b.evento_id)
-      const tA = new Date(evA?.fecha_evento || a.created_at || 0).getTime()
-      const tB = new Date(evB?.fecha_evento || b.created_at || 0).getTime()
-      return tB - tA
-    }
-  )
-
-  const insActiva =
-    inscripcionesOrdenadas.find((i) => i.heat_asignado || i.dorsal) ||
-    inscripcionesOrdenadas[0] ||
-    null
-
-  const partReciente = (partLegacy || [])[0] || null
-  const resReciente = (resultadosAtleta || [])[0] || null
-  const catRelLegacy = Array.isArray(partReciente?.categorias)
-    ? partReciente?.categorias[0]
-    : partReciente?.categorias
 
   const ultimoTiempoMs =
     historialCompleto.find((h) => h.tiempoMs && h.tiempoMs > 0)?.tiempoMs ||
@@ -401,37 +474,7 @@ export async function obtenerDatosPortalAtleta(
     promedioFormateado:
       promedioMs > 0 ? formatMsToTime(promedioMs) : '--:--:--.---',
     eventosCompletados: tiemposValidosMs.length,
-    asignacionActiva: {
-      eventoNombre: insActiva
-        ? eventosMap.get(insActiva.evento_id)?.nombre || null
-        : null,
-      modalidadLabel:
-        (insActiva?.modalidad && MODALIDADES_LABELS[insActiva.modalidad]) ||
-        (resReciente?.modalidad &&
-          MODALIDADES_LABELS[resReciente.modalidad as ModalidadEvento]) ||
-        catRelLegacy?.nombre ||
-        null,
-      heatAsignado:
-        insActiva?.heat_asignado ||
-        resReciente?.heat_asignado ||
-        partReciente?.heat_asignado ||
-        null,
-      salidaAsignada:
-        insActiva?.salida_asignada ||
-        resReciente?.salida_asignada ||
-        partReciente?.salida_asignada ||
-        null,
-      dorsal:
-        insActiva?.dorsal ||
-        resReciente?.dorsal ||
-        partReciente?.dorsal ||
-        null,
-      partnerNombres:
-        insActiva?.partner_nombres ||
-        resReciente?.partner_nombres ||
-        partReciente?.partner_nombres ||
-        null,
-      ultimoTiempoMs,
-    },
+    proximaAsignacion,
+    ultimoTiempoMs,
   }
 }

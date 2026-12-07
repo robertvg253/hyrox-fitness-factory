@@ -34,11 +34,15 @@ const VALID_ESTADOS: EstadoEvento[] = [
 ]
 const VALID_MODALIDADES: ModalidadEvento[] = MODALIDADES_EVENTO.map((m) => m.code)
 
-function revalidateAllEventPaths(eventoId?: string) {
+function revalidateAllEventPaths(eventoId?: string, usuarioId?: string) {
   revalidatePath('/admin/eventos')
   if (eventoId) {
     revalidatePath(`/admin/eventos/${eventoId}`)
     revalidatePath(`/dashboard/leaderboard/${eventoId}`)
+  }
+  if (usuarioId) {
+    revalidatePath(`/admin/atletas/${usuarioId}`)
+    revalidatePath(`/dashboard/atletas/${usuarioId}`)
   }
   revalidatePath('/admin/dashboard')
   revalidatePath('/admin/carrera')
@@ -46,6 +50,8 @@ function revalidateAllEventPaths(eventoId?: string) {
   revalidatePath('/admin/atletas')
   revalidatePath('/dashboard')
   revalidatePath('/dashboard/competicion')
+  revalidatePath('/dashboard/perfil')
+  revalidatePath('/dashboard/atletas')
 }
 
 async function verificarAdminAutenticado(): Promise<{
@@ -701,7 +707,7 @@ export async function registrarTiempoEventoMsAction(payload: {
       // Ignorar si no aplica
     }
 
-    revalidateAllEventPaths(payload.eventoId)
+    revalidateAllEventPaths(payload.eventoId, payload.usuarioId)
     return {
       success: true,
       tiempoMs,

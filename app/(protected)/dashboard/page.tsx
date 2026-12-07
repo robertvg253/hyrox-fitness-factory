@@ -1,7 +1,7 @@
 import { createClient } from '@/src/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowRight, Trophy, Clock, Flame, Users, Calendar, Check } from 'lucide-react'
+import { ArrowRight, Trophy, Clock, Flame, Users, Calendar, Check, Search } from 'lucide-react'
 import { obtenerDatosPortalAtleta } from '@/src/lib/atleta-data'
 import { formatFechaEvento12h, formatHora12h } from '@/src/utils/time'
 import { MODALIDADES_LABELS } from '@/src/types'
@@ -24,7 +24,7 @@ export default async function DashboardPage() {
     ? datos.usuario.nombres.trim().split(' ')[0]
     : 'ATLETA'
 
-  const { asignacionActiva } = datos
+  const { proximaAsignacion } = datos
   const recibidasPendientes = datos.invitacionesRecibidas.filter(
     (inv) => inv.estado === 'PENDIENTE'
   )
@@ -53,9 +53,9 @@ export default async function DashboardPage() {
                 (Tu Rendimiento)
               </span>
 
-              {asignacionActiva.dorsal && (
+              {proximaAsignacion?.dorsal && (
                 <span className="px-2 py-0.5 bg-[#02D7E5] text-[#080808] font-mono text-xs font-black">
-                  #{asignacionActiva.dorsal}
+                  #{proximaAsignacion.dorsal}
                 </span>
               )}
             </div>
@@ -64,23 +64,26 @@ export default async function DashboardPage() {
               HOLA, <span className="text-[#02D7E5]">{primerNombre}</span>
             </h1>
 
-            {(asignacionActiva.heatAsignado ||
-              asignacionActiva.salidaAsignada) && (
-              <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-bold text-neutral-300">
-                {asignacionActiva.heatAsignado && (
-                  <span className="inline-flex items-center gap-1.5 text-white">
-                    <Flame className="w-3.5 h-3.5 text-[#02D7E5]" />
-                    <span>{asignacionActiva.heatAsignado}</span>
-                  </span>
-                )}
-                {asignacionActiva.salidaAsignada && (
-                  <span className="inline-flex items-center gap-1 text-[#02D7E5]">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>{formatHora12h(asignacionActiva.salidaAsignada)}</span>
-                  </span>
-                )}
-              </div>
-            )}
+            {proximaAsignacion &&
+              (proximaAsignacion.heatAsignado ||
+                proximaAsignacion.salidaAsignada) && (
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-bold text-neutral-300">
+                  {proximaAsignacion.heatAsignado && (
+                    <span className="inline-flex items-center gap-1.5 text-white">
+                      <Flame className="w-3.5 h-3.5 text-[#02D7E5]" />
+                      <span>{proximaAsignacion.heatAsignado}</span>
+                    </span>
+                  )}
+                  {proximaAsignacion.salidaAsignada && (
+                    <span className="inline-flex items-center gap-1 text-[#02D7E5]">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>
+                        {formatHora12h(proximaAsignacion.salidaAsignada)}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
           </div>
 
           {/* Métricas Gigantes Directas sobre Fondo Negro */}
@@ -115,6 +118,29 @@ export default async function DashboardPage() {
                   </span>
                 </p>
               </div>
+            </div>
+
+            {/* Acceso directo al Buscador Global de Atletas (Comunidad) */}
+            <div className="pt-4 border-t border-white/15">
+              <Link
+                href="/dashboard/atletas"
+                className="w-full px-4 py-3 bg-white/5 hover:bg-white/10 border border-white/15 hover:border-[#02D7E5]/60 flex items-center justify-between gap-3 transition-colors group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 bg-[#02D7E5] text-[#080808] flex items-center justify-center shrink-0">
+                    <Search className="w-4 h-4 stroke-[2.5]" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#02D7E5] block">
+                      (Comunidad Oficial)
+                    </span>
+                    <p className="font-display text-xl font-black uppercase leading-none text-white truncate">
+                      Buscar Atletas y Marcas
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[#02D7E5] group-hover:translate-x-0.5 transition-transform shrink-0" />
+              </Link>
             </div>
           </div>
         </div>

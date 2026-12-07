@@ -7,8 +7,6 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowRight,
   ArrowLeft,
-  Eye,
-  EyeOff,
   Check,
   AlertCircle,
   Loader2,
@@ -19,6 +17,9 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { createClient } from '@/src/utils/supabase/client'
+import PasswordInput from '@/components/ui/PasswordInput'
+import FitnessFactoryLogo from '@/components/brand/FitnessFactoryLogo'
+import EditorialFooter from '@/components/brand/EditorialFooter'
 import {
   obtenerEventosAbiertosRegistro,
   evaluarDisponibilidadRegistro,
@@ -125,8 +126,6 @@ export default function RegistroEditorialPage() {
   >('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [aceptaPrivacidad, setAceptaPrivacidad] = useState(false)
   const [modalPrivacidadOpen, setModalPrivacidadOpen] = useState(false)
 
@@ -615,9 +614,10 @@ export default function RegistroEditorialPage() {
 
               <Link
                 href="/"
-                className="font-display text-lg font-black uppercase tracking-wider text-white"
+                className="flex items-center gap-2"
+                aria-label="Hyrox Fitness Factory"
               >
-                HYROX <span className="text-[#02D7E5]">FACTORY</span>
+                <FitnessFactoryLogo tone="onDark" size="sm" priority />
               </Link>
 
               <span className="text-[11px] font-bold uppercase tracking-widest text-[#02D7E5]">
@@ -1124,30 +1124,15 @@ export default function RegistroEditorialPage() {
                       >
                         Contraseña
                       </label>
-                      <div className="relative">
-                        <input
-                          id="registro-password"
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          required
-                          placeholder="Mínimo 8 caracteres"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          className="w-full h-13 pl-4 pr-12 bg-neutral-100 border-b-2 border-[#080808] text-base font-semibold text-[#080808] placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-[#02D7E5]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((v) => !v)}
-                          aria-label="Ver u ocultar contraseña"
-                          className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-neutral-600 hover:text-[#080808] cursor-pointer"
-                        >
-                          {showPassword ? (
-                            <EyeOff className="w-5 h-5" />
-                          ) : (
-                            <Eye className="w-5 h-5" />
-                          )}
-                        </button>
-                      </div>
+                      <PasswordInput
+                        id="registro-password"
+                        autoComplete="new-password"
+                        required
+                        placeholder="Mínimo 8 caracteres"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="h-13"
+                      />
                     </div>
 
                     <div className="space-y-1.5">
@@ -1157,30 +1142,15 @@ export default function RegistroEditorialPage() {
                       >
                         Confirmar Contraseña
                       </label>
-                      <div className="relative">
-                        <input
-                          id="registro-password-confirm"
-                          type={showConfirmPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          required
-                          placeholder="Repite tu contraseña"
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          className="w-full h-13 pl-4 pr-12 bg-neutral-100 border-b-2 border-[#080808] text-base font-semibold text-[#080808] placeholder-neutral-400 focus:outline-none focus:bg-white focus:border-[#02D7E5]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowConfirmPassword((v) => !v)}
-                          aria-label="Ver u ocultar confirmación"
-                          className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-neutral-600 hover:text-[#080808] cursor-pointer"
-                        >
-                          {showConfirmPassword ? (
-                            <EyeOff className="w-5 h-5" />
-                          ) : (
-                            <Eye className="w-5 h-5" />
-                          )}
-                        </button>
-                      </div>
+                      <PasswordInput
+                        id="registro-password-confirm"
+                        autoComplete="new-password"
+                        required
+                        placeholder="Repite tu contraseña"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className="h-13"
+                      />
                     </div>
 
                     <div className="flex flex-wrap gap-1.5">
@@ -1502,6 +1472,8 @@ export default function RegistroEditorialPage() {
             </Link>
           </footer>
         </section>
+
+        <EditorialFooter showPrivacyLink={false} />
       </div>
 
       {/* Modal Lateral Derecho Reutilizable de Políticas de Privacidad */}

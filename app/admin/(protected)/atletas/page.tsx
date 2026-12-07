@@ -1,6 +1,8 @@
-import { createClient } from '@/src/utils/supabase/server'
-import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
+import {
+  verificarAdminAutenticado,
+  getSupabaseAdminClient,
+} from '@/src/lib/admin-auth'
 import AtletasDirectorioClient, {
   AtletaDirectorioItem,
   MarcaTestAtleta,
@@ -12,21 +14,13 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 export default async function AtletasPage() {
-  const supabase = await createClient()
-
-  // 1. Validar autenticación
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
+  // 1. Validar autenticación y rol de administrador
+  const auth = await verificarAdminAutenticado()
+  if (!auth.ok) {
     redirect('/admin/login')
   }
 
-  const supabaseAdmin = createAdminClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  )
+  const supabaseAdmin = getSupabaseAdminClient()
 
   // 2. Fetch de todos los atletas registrados
   const { data: usuariosAtletas } = await supabaseAdmin

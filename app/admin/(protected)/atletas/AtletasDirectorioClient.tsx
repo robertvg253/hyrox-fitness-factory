@@ -1,6 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef } from 'react'
+import { useRouter } from 'next/navigation'
+import toast from 'react-hot-toast'
 import {
   Users,
   Search,
@@ -11,7 +13,12 @@ import {
   AlertCircle,
   Phone,
   Mail,
+  UserPlus,
+  ChevronRight,
+  Loader2,
 } from 'lucide-react'
+import ModalLateralDerecho from '@/components/admin/ModalLateralDerecho'
+import { crearAtletaManualAdminAction } from './actions'
 
 export interface MarcaTestAtleta {
   etiqueta: string
@@ -36,8 +43,67 @@ interface Props {
   atletas: AtletaDirectorioItem[]
 }
 
+const TALLAS_FRANELA = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
+
 export default function AtletasDirectorioClient({ atletas }: Props) {
+  const router = useRouter()
   const [busqueda, setBusqueda] = useState('')
+
+  // Estado del Drawer lateral "Nuevo Atleta"
+  const [drawerNuevoOpen, setDrawerNuevoOpen] = useState(false)
+  const [nombres, setNombres] = useState('')
+  const [email, setEmail] = useState('')
+  const [cedula, setCedula] = useState('')
+  const [telefono, setTelefono] = useState('')
+  const [tallaFranela, setTallaFranela] = useState('M')
+  const [password, setPassword] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const submitLockRef = useRef(false)
+
+  const resetFormNuevo = () => {
+    setNombres('')
+    setEmail('')
+    setCedula('')
+    setTelefono('')
+    setTallaFranela('M')
+    setPassword('')
+  }
+
+  const handleCrearAtleta = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (submitLockRef.current || isSubmitting) return
+
+    submitLockRef.current = true
+    setIsSubmitting(true)
+    const toastId = toast.loading('Registrando nuevo atleta...')
+
+    try {
+      const res = await crearAtletaManualAdminAction({
+        nombres,
+        email,
+        cedula,
+        telefono: telefono || null,
+        tallaFranela: tallaFranela || null,
+        password: password || null,
+      })
+
+      if (res.success && res.atletaId) {
+        toast.success('¡Atleta registrado correctamente!', { id: toastId })
+        setDrawerNuevoOpen(false)
+        resetFormNuevo()
+        router.refresh()
+      } else {
+        toast.error(res.error || 'No se pudo registrar el atleta.', {
+          id: toastId,
+        })
+      }
+    } catch {
+      toast.error('Error de conexión al registrar el atleta.', { id: toastId })
+    } finally {
+      setIsSubmitting(false)
+      submitLockRef.current = false
+    }
+  }
 
   const atletasFiltrados = atletas.filter((a) => {
     const q = busqueda.toLowerCase().trim()
@@ -50,7 +116,8 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
       a.dorsal &&
       (a.dorsal.toLowerCase().includes(q) ||
         `#${a.dorsal.toLowerCase()}`.includes(q) ||
-        (qCleanNum && (dorsalClean === qCleanNum || dorsalClean.includes(qCleanNum))))
+        (qCleanNum &&
+          (dorsalClean === qCleanNum || dorsalClean.includes(qCleanNum))))
     )
 
     return (
@@ -63,8 +130,8 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
 
   return (
     <div className="space-y-4">
-      {/* Buscador */}
-      <div className="p-4 rounded-3xl bg-zinc-950/70 backdrop-blur-xl border border-white/10 shadow-lg flex items-center justify-between gap-3">
+      {/* Buscador + Botón Nuevo Atleta */}
+      <div className="p-4 rounded-3xl bg-zinc-950/70 backdrop-blur-xl border border-white/10 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
           <input
@@ -75,9 +142,21 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
             className="w-full pl-10 pr-4 py-2.5 bg-zinc-900/80 border border-zinc-800 rounded-2xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#02D7E5]"
           />
         </div>
-        <span className="text-xs text-zinc-500 font-bold px-2">
-          {atletasFiltrados.length} atleta(s)
-        </span>
+
+        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+          <span className="text-xs text-zinc-500 font-bold px-2">
+            {atletasFiltrados.length} atleta(s)
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setDrawerNuevoOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-black font-extrabold text-xs shadow-lg shadow-[#02D7E5]/20 active:scale-95 transition-all cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Nuevo Atleta</span>
+          </button>
+        </div>
       </div>
 
       {/* Tabla Glassmorphism */}
@@ -89,6 +168,9 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
               Directorio General de Atletas (N Tests • HH:MM:SS.mmm)
             </h2>
           </div>
+          <span className="text-[11px] text-zinc-500 hidden sm:inline">
+            Haz clic en cualquier atleta para abrir su ficha completa
+          </span>
         </div>
 
         {atletasFiltrados.length === 0 ? (
@@ -98,7 +180,7 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
               No se encontraron atletas registrados
             </p>
             <p className="text-xs text-zinc-600">
-              Prueba cambiando el término de búsqueda.
+              Prueba cambiando el término de búsqueda o registra uno nuevo.
             </p>
           </div>
         ) : (
@@ -108,16 +190,31 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
                 <tr className="border-b border-zinc-900 text-[10px] font-bold uppercase tracking-wider text-zinc-400 bg-zinc-900/40">
                   <th className="py-3 px-5">Atleta</th>
                   <th className="py-3 px-4">Contacto</th>
-                  <th className="py-3 px-4 text-center">Historial Dinámico de Tests</th>
-                  <th className="py-3 px-4 text-center">Promedio (HH:MM:SS.mmm)</th>
+                  <th className="py-3 px-4 text-center">
+                    Historial Dinámico de Tests
+                  </th>
+                  <th className="py-3 px-4 text-center">
+                    Promedio (HH:MM:SS.mmm)
+                  </th>
                   <th className="py-3 px-5 text-center">Mejor Marca (PR)</th>
+                  <th className="py-3 px-3 w-10"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-900 text-xs">
                 {atletasFiltrados.map((atleta) => (
                   <tr
                     key={atleta.id}
-                    className="hover:bg-zinc-900/30 transition-colors group"
+                    onClick={() => router.push(`/admin/atletas/${atleta.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        router.push(`/admin/atletas/${atleta.id}`)
+                      }
+                    }}
+                    tabIndex={0}
+                    role="link"
+                    aria-label={`Ver ficha completa de ${atleta.nombres}`}
+                    className="hover:bg-white/[0.03] focus:bg-white/[0.04] focus:outline-none transition-colors group cursor-pointer"
                   >
                     {/* Datos Atleta */}
                     <td className="py-4 px-5">
@@ -132,7 +229,7 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
                               S/D
                             </span>
                           )}
-                          <span className="font-bold text-white text-sm block tracking-tight">
+                          <span className="font-bold text-white group-hover:text-[#02D7E5] transition-colors text-sm block tracking-tight">
                             {atleta.nombres}
                           </span>
                         </div>
@@ -206,6 +303,11 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
                         <span>{atleta.prFormato}</span>
                       </div>
                     </td>
+
+                    {/* Flecha navegación */}
+                    <td className="py-4 px-3 text-right">
+                      <ChevronRight className="w-4 h-4 text-zinc-600 group-hover:text-[#02D7E5] group-hover:translate-x-0.5 transition-all inline-block" />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -213,6 +315,148 @@ export default function AtletasDirectorioClient({ atletas }: Props) {
           </div>
         )}
       </div>
+
+      {/* PANEL LATERAL DERECHO: Registrar Nuevo Atleta Manualmente */}
+      <ModalLateralDerecho
+        isOpen={drawerNuevoOpen}
+        onClose={() => {
+          if (!isSubmitting) setDrawerNuevoOpen(false)
+        }}
+        disabledClose={isSubmitting}
+        subtitulo="Registro Manual de Administrador"
+        titulo="Nuevo Atleta"
+        icono={<UserPlus className="w-5 h-5" />}
+        footer={
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setDrawerNuevoOpen(false)}
+              disabled={isSubmitting}
+              className="flex-1 py-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold text-xs cursor-pointer disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="form-nuevo-atleta-admin"
+              disabled={isSubmitting}
+              className="flex-[2] py-3 rounded-2xl bg-[#02D7E5] hover:bg-[#02D7E5]/90 text-black font-extrabold text-xs shadow-lg shadow-[#02D7E5]/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Registrando...</span>
+                </>
+              ) : (
+                <span>Registrar Atleta</span>
+              )}
+            </button>
+          </div>
+        }
+      >
+        <form
+          id="form-nuevo-atleta-admin"
+          onSubmit={handleCrearAtleta}
+          className="space-y-4"
+        >
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            Crea un perfil oficial en{' '}
+            <code className="text-[#02D7E5]">public.usuarios</code> con cuenta
+            habilitada para inscribirlo en eventos y cargar sus marcas.
+          </p>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Nombre Completo *
+            </label>
+            <input
+              type="text"
+              required
+              value={nombres}
+              onChange={(e) => setNombres(e.target.value)}
+              placeholder="Ej. María Fernanda Gómez"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#02D7E5]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Correo Electrónico *
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="atleta@correo.com"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#02D7E5]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Cédula de Identidad *
+              </label>
+              <input
+                type="text"
+                required
+                value={cedula}
+                onChange={(e) => setCedula(e.target.value)}
+                placeholder="Ej. V25123456"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-[#02D7E5]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Talla de Franela
+              </label>
+              <select
+                value={tallaFranela}
+                onChange={(e) => setTallaFranela(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white focus:outline-none focus:border-[#02D7E5]"
+              >
+                {TALLAS_FRANELA.map((t) => (
+                  <option key={t} value={t}>
+                    Talla {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Teléfono (Opcional)
+            </label>
+            <input
+              type="tel"
+              value={telefono}
+              onChange={(e) => setTelefono(e.target.value)}
+              placeholder="+58 412 0000000"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-[#02D7E5]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Contraseña Inicial (Opcional)
+            </label>
+            <input
+              type="text"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Si la dejas vacía se generará una segura"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#02D7E5]"
+            />
+            <p className="text-[11px] text-zinc-500">
+              El atleta siempre podrá definir o restablecer su contraseña desde{' '}
+              <code className="text-zinc-300">/recuperar-contrasena</code>.
+            </p>
+          </div>
+        </form>
+      </ModalLateralDerecho>
     </div>
   )
 }

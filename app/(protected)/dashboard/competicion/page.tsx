@@ -1,11 +1,15 @@
 import { createClient } from '@/src/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { Trophy, Flame, Clock, ArrowRight } from 'lucide-react'
+import { Trophy, Flame, Clock, ArrowRight, Calendar } from 'lucide-react'
 import ProximasCompetenciasClient from '@/components/dashboard/ProximasCompetenciasClient'
 import BandejaInvitacionesDupla from '@/components/dashboard/BandejaInvitacionesDupla'
 import { obtenerDatosPortalAtleta } from '@/src/lib/atleta-data'
-import { formatMsToTime, formatHora12h } from '@/src/utils/time'
+import {
+  formatMsToTime,
+  formatHora12h,
+  formatFechaEvento12h,
+} from '@/src/utils/time'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -30,12 +34,14 @@ export default async function CompeticionPage({
   }
 
   const datos = await obtenerDatosPortalAtleta(user.id)
-  const { asignacionActiva } = datos
+  const { proximaAsignacion } = datos
 
   return (
     <main className="flex flex-col">
       {/* =====================================================================
-          BLOQUE 1: HERO EDITORIAL NEGRO PURO — ESTADO DE PISTA Y COMPETICIÓN
+          BLOQUE 1: HERO EDITORIAL NEGRO PURO — COMPETICIÓN Y PRÓXIMA PISTA
+          REGLA ESTRICTA: Si no hay inscripción en un evento futuro activo,
+          NO renderizar el bloque de "Asignación de Pista" en el DOM.
       ===================================================================== */}
       <section className="relative bg-[#080808] text-white overflow-hidden border-b border-white/15">
         <div
@@ -58,72 +64,83 @@ export default async function CompeticionPage({
             </p>
           </div>
 
-          {/* Asignación de Pista Activa (directa sobre negro, sin caja anidada) */}
-          <div className="pt-4 border-t border-white/15 space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-neutral-400">
-                (Asignación de Pista)
-              </span>
-              {asignacionActiva.modalidadLabel && (
-                <span className="px-2 py-0.5 bg-white/10 text-[#02D7E5] text-[10px] font-extrabold uppercase tracking-wider">
-                  {asignacionActiva.modalidadLabel}
+          {/* Bloque de Asignación de Pista: SOLO se renderiza si existe inscripción en próximo evento futuro activo (LIMIT 1) */}
+          {proximaAsignacion && (
+            <div className="pt-4 border-t border-white/15 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#02D7E5]">
+                  (Asignación de Pista • Próximo Evento)
                 </span>
-              )}
-            </div>
-
-            <div className="flex items-end justify-between gap-4">
-              <div className="space-y-1">
-                {asignacionActiva.heatAsignado ? (
-                  <div className="flex items-center gap-2">
-                    <Flame className="w-6 h-6 text-[#02D7E5] shrink-0" />
-                    <h2 className="font-display text-3xl font-black uppercase leading-none text-white">
-                      {asignacionActiva.heatAsignado}
-                    </h2>
-                  </div>
-                ) : (
-                  <h2 className="font-display text-2xl font-bold uppercase leading-none text-neutral-400">
-                    Tanda pendiente de asignación
-                  </h2>
-                )}
-
-                {asignacionActiva.salidaAsignada && (
-                  <p className="text-xs font-bold text-[#02D7E5] flex items-center gap-1.5 pt-0.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>
-                      Hora de salida:{' '}
-                      {formatHora12h(asignacionActiva.salidaAsignada)}
-                    </span>
-                  </p>
-                )}
-
-                {asignacionActiva.partnerNombres && (
-                  <p className="text-xs text-neutral-300">
-                    Compañero:{' '}
-                    <strong className="text-white">
-                      {asignacionActiva.partnerNombres}
-                    </strong>
-                  </p>
-                )}
+                <span className="px-2 py-0.5 bg-white/10 text-[#02D7E5] text-[10px] font-extrabold uppercase tracking-wider">
+                  {proximaAsignacion.modalidadLabel}
+                </span>
               </div>
 
-              {asignacionActiva.dorsal && (
-                <div className="text-right shrink-0">
-                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400 block">
-                    Dorsal
+              <div className="space-y-0.5">
+                <p className="font-display text-2xl font-black uppercase leading-none text-white">
+                  {proximaAsignacion.eventoNombre}
+                </p>
+                <p className="text-xs font-semibold text-neutral-400 flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#02D7E5]" />
+                  <span>
+                    {formatFechaEvento12h(proximaAsignacion.eventoFecha)}
                   </span>
-                  <span className="font-mono text-2xl font-black text-[#02D7E5]">
-                    #{asignacionActiva.dorsal}
-                  </span>
+                </p>
+              </div>
+
+              <div className="flex items-end justify-between gap-4 pt-1">
+                <div className="space-y-1">
+                  {proximaAsignacion.heatAsignado ? (
+                    <div className="flex items-center gap-2">
+                      <Flame className="w-6 h-6 text-[#02D7E5] shrink-0" />
+                      <h2 className="font-display text-3xl font-black uppercase leading-none text-white">
+                        {proximaAsignacion.heatAsignado}
+                      </h2>
+                    </div>
+                  ) : (
+                    <h2 className="font-display text-2xl font-bold uppercase leading-none text-neutral-400">
+                      Tanda pendiente de asignación
+                    </h2>
+                  )}
+
+                  {proximaAsignacion.salidaAsignada && (
+                    <p className="text-xs font-bold text-[#02D7E5] flex items-center gap-1.5 pt-0.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>
+                        Hora de salida:{' '}
+                        {formatHora12h(proximaAsignacion.salidaAsignada)}
+                      </span>
+                    </p>
+                  )}
+
+                  {proximaAsignacion.partnerNombres && (
+                    <p className="text-xs text-neutral-300">
+                      Compañero:{' '}
+                      <strong className="text-white">
+                        {proximaAsignacion.partnerNombres}
+                      </strong>
+                    </p>
+                  )}
                 </div>
-              )}
+
+                {proximaAsignacion.dorsal && (
+                  <div className="text-right shrink-0">
+                    <span className="text-[10px] font-extrabold uppercase tracking-widest text-neutral-400 block">
+                      Dorsal
+                    </span>
+                    <span className="font-mono text-2xl font-black text-[#02D7E5]">
+                      #{proximaAsignacion.dorsal}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </section>
 
       {/* =====================================================================
           BLOQUE 2: BANDEJA COMPLETA DE INVITACIONES DE DUPLA
-          (Destaca automáticamente ?invitacion=...)
       ===================================================================== */}
       <BandejaInvitacionesDupla
         recibidas={datos.invitacionesRecibidas}
@@ -156,13 +173,13 @@ export default async function CompeticionPage({
             LEADERBOARDS OFICIALES
           </h2>
 
-          {asignacionActiva.ultimoTiempoMs && (
+          {datos.ultimoTiempoMs && (
             <div className="py-2.5 border-y border-black/20 flex items-center justify-between">
               <span className="text-xs font-extrabold uppercase tracking-wider text-[#080808]/80">
                 Tu última marca oficial
               </span>
               <span className="font-mono text-base font-black text-[#080808]">
-                {formatMsToTime(asignacionActiva.ultimoTiempoMs)}
+                {formatMsToTime(datos.ultimoTiempoMs)}
               </span>
             </div>
           )}

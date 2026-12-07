@@ -63,6 +63,7 @@ import {
 } from '../actions'
 import {
   formatMsToTime,
+  formatDiffMs,
   formatInputMaskHHMMSSmmm,
   formatHora12h,
   formatFechaEvento12h,
@@ -70,6 +71,7 @@ import {
 import ModalLateralDerecho from '@/components/admin/ModalLateralDerecho'
 import ConfiguradorHeats from '@/components/admin/ConfiguradorHeats'
 import SelectorHora12h from '@/components/admin/SelectorHora12h'
+import InlineTiempoCell from '@/components/admin/InlineTiempoCell'
 import { useAdminLayout } from '../../components/AdminLayoutContext'
 
 export interface ParticipanteWorkspaceItem {
@@ -191,6 +193,16 @@ function AtletaTiempoRow({
   )
   const inputRef = useRef<HTMLInputElement>(null)
   const savingLockRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    const nextFmt = participante.tiempoFormato || ''
+    setVal(nextFmt)
+    setTiempoGuardado(participante.tiempoFormato || null)
+    setLastSavedVal(nextFmt)
+    if (participante.tiempoFormato) {
+      setIsEditing(false)
+    }
+  }, [participante.tiempoFormato])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setVal(formatInputMaskHHMMSSmmm(e.target.value))
@@ -728,11 +740,12 @@ export default function EventoWorkspaceClient({
     ? evento.modalidades_activas
     : []
 
+  const esModoCorreccionPostPublicacion = evento.estado === 'FINALIZADO'
+
   const pistaHabilitada =
     evento.estado === 'INSCRIPCIONES_CERRADAS' ||
-    (evento.tipo === 'TEST' &&
-      evento.estado !== 'FINALIZADO' &&
-      evento.estado !== 'ARCHIVADO')
+    evento.estado === 'FINALIZADO' ||
+    (evento.tipo === 'TEST' && evento.estado !== 'ARCHIVADO')
 
   // --- ACCIONES DEL EVENTO CON LOCK ANTI-DOBLE-CLIC ---
   const handleCambioEstado = async (nuevoEstado: EstadoEvento) => {
@@ -2302,11 +2315,16 @@ export default function EventoWorkspaceClient({
         <div className="space-y-6">
           <div className="p-5 rounded-3xl bg-zinc-950/85 border border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
                   Cronometraje Oficial en Vivo
                 </span>
-                {pistaHabilitada ? (
+                {esModoCorreccionPostPublicacion ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                    <Pencil className="w-3 h-3" />
+                    MODO CORRECCIÓN POST-PUBLICACIÓN
+                  </span>
+                ) : pistaHabilitada ? (
                   <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     PISTA HABILITADA (TOMA DE TIEMPOS ACTIVA)
@@ -2463,6 +2481,18 @@ export default function EventoWorkspaceClient({
       ===================================================================== */}
       {activeWorkspaceTab === 'LEADERBOARD' && (
         <div className="space-y-5">
+          {esModoCorreccionPostPublicacion && (
+            <div className="px-4 py-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span>MODO CORRECCIÓN POST-PUBLICACIÓN</span>
+              </div>
+              <span className="text-[11px] text-zinc-300">
+                Puedes corregir cualquier marca oficial (<code className="text-[#02D7E5]">HH:MM:SS.mmm</code>) directamente con el botón de lápiz sin cambiar el estado del evento.
+              </span>
+            </div>
+          )}
+
           <div className="p-5 rounded-3xl bg-zinc-950/85 border border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               <button
@@ -2631,21 +2661,38 @@ export default function EventoWorkspaceClient({
                           </td>
 
                           <td className="py-3.5 px-4 text-center">
-                            {tieneTiempo ? (
-                              <span
-                                className={`inline-block px-3 py-1 rounded-xl font-mono font-bold text-xs ${
-                                  esPodio
-                                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                                    : 'bg-[#02D7E5]/15 text-[#02D7E5] border border-[#02D7E5]/30'
-                                }`}
-                              >
-                                {formatMsToTime(item.tiempoMs)}
-                              </span>
-                            ) : (
-                              <span className="text-zinc-500 font-mono">
-                                Pendiente
-                              </span>
-                            )}
+                            <InlineTiempoCell
+                              eventoId={evento.id}
+                              usuarioId={item.usuarioId}
+                              atletaNombre={item.nombres}
+                              modalidad={item.modalidad}
+                              tiempoMs={item.tiempoMs}
+                              dorsal={item.dorsal}
+                              heatAsignado={item.heatAsignado}
+                              partnerNombres={item.partnerNombres}
+                              esPodio={esPodio}
+                              emptyLabel="Pendiente"
+                              emptyVariant="pendiente"
+                              onSaved={(nuevoTiempoMs, nuevoFormato) => {
+                                setParticipantesLocal((prev) =>
+                                  prev.map((p) => {
+                                    if (p.usuarioId !== item.usuarioId) return p
+                                    const diff =
+                                      p.promedioMs > 0
+                                        ? nuevoTiempoMs - p.promedioMs
+                                        : null
+                                    return {
+                                      ...p,
+                                      tiempoMs: nuevoTiempoMs,
+                                      tiempoFormato: nuevoFormato,
+                                      diferenciaMs: diff,
+                                      diferenciaTexto: formatDiffMs(diff),
+                                    }
+                                  })
+                                )
+                                router.refresh()
+                              }}
+                            />
                           </td>
 
                           <td className="py-3.5 px-4 text-center font-mono">
