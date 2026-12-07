@@ -80,9 +80,13 @@ import { useAdminLayout } from '../../components/AdminLayoutContext'
 
 export interface ParticipanteWorkspaceItem {
   id: string
+  equipoId?: string | null
   usuarioId: string
+  partnerUsuarioId?: string | null
   nombres: string
   cedula?: string
+  partnerCedula?: string
+  cedulasTexto?: string
   email?: string
   dorsal: string | null
   partnerNombres: string | null
@@ -218,6 +222,7 @@ function AtletaTiempoRow({
       const res = await registrarTiempoEventoMsAction({
         eventoId,
         usuarioId: participante.usuarioId,
+        equipoId: participante.equipoId || null,
         modalidad: participante.modalidad,
         tiempoTexto: limpio,
         dorsal: participante.dorsal,
@@ -297,12 +302,12 @@ function AtletaTiempoRow({
           </div>
 
           <div className="flex items-center gap-2.5 text-xs text-zinc-400">
-            {participante.cedula && (
+            {(participante.cedulasTexto || participante.cedula) && (
               <span className="text-[11px] text-zinc-500">
-                CI: {participante.cedula}
+                CI: {participante.cedulasTexto || participante.cedula}
               </span>
             )}
-            {participante.cedula && (
+            {(participante.cedulasTexto || participante.cedula) && (
               <span className="text-[11px] text-zinc-600">•</span>
             )}
             <span className="text-[11px] text-zinc-400">
@@ -595,6 +600,7 @@ export default function EventoWorkspaceClient({
       const res = await guardarParticipanteEventoAdminAction({
         eventoId: evento.id,
         usuarioId: atleta.usuarioId,
+        equipoId: atleta.equipoId || null,
         modalidad: atleta.modalidad,
         dorsal: atleta.dorsal,
         heatAsignado: nuevoHeatNombre,
@@ -715,9 +721,11 @@ export default function EventoWorkspaceClient({
       : ['INDIVIDUAL_M', 'INDIVIDUAL_F']
   )
 
-  // Modal Lateral Derecho 2: Inscribir / Editar Participante
+  // Modal Lateral Derecho 2: Inscribir / Editar Participante (o Dupla agrupada)
   const [drawerParticipanteOpen, setDrawerParticipanteOpen] = useState(false)
+  const [partEquipoId, setPartEquipoId] = useState<string | null>(null)
   const [partUsuarioId, setPartUsuarioId] = useState('')
+  const [partPartnerUsuarioId, setPartPartnerUsuarioId] = useState('')
   const [partModalidad, setPartModalidad] = useState<ModalidadEvento>(
     evento.modalidades_activas?.[0] || 'INDIVIDUAL_M'
   )
@@ -1031,14 +1039,18 @@ export default function EventoWorkspaceClient({
 
   const abrirDrawerParticipante = (p?: ParticipanteWorkspaceItem) => {
     if (p) {
+      setPartEquipoId(p.equipoId || null)
       setPartUsuarioId(p.usuarioId)
+      setPartPartnerUsuarioId(p.partnerUsuarioId || '')
       setPartModalidad(p.modalidad)
       setPartDorsal(p.dorsal || '')
       setPartHeat(p.heatAsignado || '')
       setPartSalida(p.salidaAsignada ? formatHora12h(p.salidaAsignada) : '')
       setPartPartner(p.partnerNombres || '')
     } else {
+      setPartEquipoId(null)
       setPartUsuarioId('')
+      setPartPartnerUsuarioId('')
       setPartModalidad(modalidadesActivas[0] || 'INDIVIDUAL_M')
       setPartDorsal('')
       setPartHeat('')
@@ -1055,12 +1067,24 @@ export default function EventoWorkspaceClient({
       toast.error('Selecciona un atleta.')
       return
     }
+    if (
+      partModalidad.startsWith('DUPLA_') &&
+      partPartnerUsuarioId &&
+      partPartnerUsuarioId === partUsuarioId
+    ) {
+      toast.error('El compañero de dupla debe ser un atleta diferente al titular.')
+      return
+    }
     submitLockRef.current = true
     setIsSubmitting(true)
     try {
       const res = await guardarParticipanteEventoAdminAction({
         eventoId: evento.id,
         usuarioId: partUsuarioId,
+        equipoId: partEquipoId,
+        partnerUsuarioId: partModalidad.startsWith('DUPLA_')
+          ? partPartnerUsuarioId || null
+          : null,
         modalidad: partModalidad,
         dorsal: partDorsal.trim() || null,
         heatAsignado: partHeat.trim() || null,
@@ -1649,9 +1673,9 @@ export default function EventoWorkspaceClient({
                                   </span>
                                 )}
                               </span>
-                              {p.cedula && (
+                              {(p.cedulasTexto || p.cedula) && (
                                 <span className="text-[10px] text-zinc-500">
-                                  CI: {p.cedula}
+                                  CI: {p.cedulasTexto || p.cedula}
                                 </span>
                               )}
                             </div>
@@ -2079,10 +2103,15 @@ export default function EventoWorkspaceClient({
                                   >
                                     <span className="font-bold text-xs text-white block truncate hover:text-[#02D7E5]">
                                       {atleta.nombres}
+                                      {atleta.partnerNombres && (
+                                        <span className="text-[#02D7E5] ml-1">
+                                          &amp; {atleta.partnerNombres}
+                                        </span>
+                                      )}
                                     </span>
-                                    {atleta.partnerNombres && (
-                                      <span className="text-[10px] text-zinc-400 block truncate">
-                                        + {atleta.partnerNombres}
+                                    {(atleta.cedulasTexto || atleta.cedula) && (
+                                      <span className="text-[10px] text-zinc-500 block truncate">
+                                        CI: {atleta.cedulasTexto || atleta.cedula}
                                       </span>
                                     )}
                                   </div>
@@ -2273,8 +2302,18 @@ export default function EventoWorkspaceClient({
                             )}
                             <span className="font-bold text-xs text-white truncate">
                               {atleta.nombres}
+                              {atleta.partnerNombres && (
+                                <span className="text-[#02D7E5] ml-1">
+                                  &amp; {atleta.partnerNombres}
+                                </span>
+                              )}
                             </span>
                           </div>
+                          {(atleta.cedulasTexto || atleta.cedula) && (
+                            <p className="text-[10px] text-zinc-500 truncate mt-0.5">
+                              CI: {atleta.cedulasTexto || atleta.cedula}
+                            </p>
+                          )}
                           <div className="flex items-center gap-2 mt-1">
                             <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[#02D7E5] text-[10px] font-bold">
                               {MODALIDADES_LABELS[atleta.modalidad] ||
@@ -2615,20 +2654,27 @@ export default function EventoWorkspaceClient({
                           </td>
 
                           <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-2">
-                              {item.dorsal && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#02D7E5]/15 text-[#02D7E5]">
-                                  #{item.dorsal}
-                                </span>
-                              )}
-                              <span className="font-bold text-white">
-                                {item.nombres}
-                                {item.partnerNombres && (
-                                  <span className="text-[#02D7E5] ml-1.5">
-                                    & {item.partnerNombres}
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                {item.dorsal && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#02D7E5]/15 text-[#02D7E5]">
+                                    #{item.dorsal}
                                   </span>
                                 )}
-                              </span>
+                                <span className="font-bold text-white">
+                                  {item.nombres}
+                                  {item.partnerNombres && (
+                                    <span className="text-[#02D7E5] ml-1.5">
+                                      & {item.partnerNombres}
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                              {(item.cedulasTexto || item.cedula) && (
+                                <p className="text-[10px] text-zinc-500">
+                                  CI: {item.cedulasTexto || item.cedula}
+                                </p>
+                              )}
                             </div>
                           </td>
 
@@ -2660,7 +2706,12 @@ export default function EventoWorkspaceClient({
                             <InlineTiempoCell
                               eventoId={evento.id}
                               usuarioId={item.usuarioId}
-                              atletaNombre={item.nombres}
+                              equipoId={item.equipoId || null}
+                              atletaNombre={
+                                item.partnerNombres
+                                  ? `${item.nombres} & ${item.partnerNombres}`
+                                  : item.nombres
+                              }
                               modalidad={item.modalidad}
                               tiempoMs={item.tiempoMs}
                               dorsal={item.dorsal}
@@ -3099,18 +3150,53 @@ export default function EventoWorkspaceClient({
               />
             </div>
 
-            <div>
-              <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
-                Compañero/a (Si es Dupla)
-              </label>
-              <input
-                type="text"
-                value={partPartner}
-                onChange={(e) => setPartPartner(e.target.value)}
-                placeholder="Nombre del partner"
-                className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-[#02D7E5]"
-              />
-            </div>
+            {partModalidad.startsWith('DUPLA_') && (
+              <div className="space-y-3 pt-1 border-t border-white/10">
+                <div>
+                  <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
+                    Compañero/a Registrado (2º integrante)
+                  </label>
+                  <select
+                    value={partPartnerUsuarioId}
+                    onChange={(e) => {
+                      const pid = e.target.value
+                      setPartPartnerUsuarioId(pid)
+                      const found = directorioAtletas.find((a) => a.id === pid)
+                      if (found) setPartPartner(found.nombres)
+                    }}
+                    className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-[#02D7E5]"
+                  >
+                    <option value="">-- Seleccionar Compañero Registrado --</option>
+                    {directorioAtletas
+                      .filter((a) => a.id !== partUsuarioId)
+                      .map((a) => {
+                        const label = `${a.nombres}${a.cedula ? ` (${a.cedula})` : ''}`
+                        return (
+                          <option key={a.id} value={a.id}>
+                            {label}
+                          </option>
+                        )
+                      })}
+                  </select>
+                  <p className="text-[10px] text-zinc-500 mt-1">
+                    Se crearán ambas inscripciones bajo el mismo equipo_id respetando el orden [Titular] &amp; [Compañero].
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-zinc-300 uppercase block mb-1.5">
+                    Nombre Manual del Partner (Solo si no tiene cuenta)
+                  </label>
+                  <input
+                    type="text"
+                    value={partPartner}
+                    onChange={(e) => setPartPartner(e.target.value)}
+                    placeholder="Nombre del partner"
+                    className="w-full px-3.5 py-2.5 bg-zinc-900 border border-zinc-800 rounded-xl text-white text-xs focus:outline-none focus:border-[#02D7E5]"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </form>
       </ModalLateralDerecho>

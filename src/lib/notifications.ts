@@ -3,6 +3,7 @@ import { ModalidadDupla, ModalidadEvento } from '@/src/types'
 import {
   buildBienvenidaAtletaEmail,
   buildInvitacionDuplaEmail,
+  buildRespuestaDuplaEmail,
 } from './email-templates'
 
 function getAppBaseUrl(): string {
@@ -52,7 +53,11 @@ async function sendEmailSafe(params: {
   subject: string
   html: string
   text: string
-  tag: 'BIENVENIDA_ATLETA' | 'INVITACION_DUPLA'
+  tag:
+    | 'BIENVENIDA_ATLETA'
+    | 'INVITACION_DUPLA'
+    | 'DUPLA_ACEPTADA'
+    | 'DUPLA_RECHAZADA'
 }): Promise<{ sent: boolean; skipped?: boolean; error?: string }> {
   const destinatario = (params.to || '').trim()
   if (!destinatario || !destinatario.includes('@')) {
@@ -164,6 +169,47 @@ export async function enviarCorreoInvitacionDupla(params: {
   } catch (err: any) {
     console.error(
       '[enviarCorreoInvitacionDupla] Excepción controlada:',
+      err?.message || err
+    )
+    return { sent: false, error: err?.message || 'Error inesperado' }
+  }
+}
+
+/**
+ * 3. DUPLA_ACEPTADA / DUPLA_RECHAZADA:
+ *    Notifica a quien envió la invitación (remitente) cuando su compañero acepta o rechaza.
+ */
+export async function enviarCorreoRespuestaDupla(params: {
+  decision: 'ACEPTADA' | 'RECHAZADA'
+  remitente: { nombre: string; email: string }
+  destinatario: { nombre: string }
+  evento: { id: string; nombre: string; fecha: string | null }
+  modalidad: ModalidadDupla
+}) {
+  try {
+    const baseUrl = getAppBaseUrl()
+    const competicionUrl = `${baseUrl}/dashboard/competicion`
+
+    const { subject, html, text } = buildRespuestaDuplaEmail({
+      decision: params.decision,
+      remitenteNombre: params.remitente.nombre,
+      destinatarioNombre: params.destinatario.nombre,
+      eventoNombre: params.evento.nombre,
+      eventoFecha: params.evento.fecha,
+      modalidad: params.modalidad,
+      competicionUrl,
+    })
+
+    return await sendEmailSafe({
+      to: params.remitente.email,
+      subject,
+      html,
+      text,
+      tag: params.decision === 'ACEPTADA' ? 'DUPLA_ACEPTADA' : 'DUPLA_RECHAZADA',
+    })
+  } catch (err: any) {
+    console.error(
+      '[enviarCorreoRespuestaDupla] Excepción controlada:',
       err?.message || err
     )
     return { sent: false, error: err?.message || 'Error inesperado' }

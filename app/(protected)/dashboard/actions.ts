@@ -16,7 +16,10 @@ import {
   validarModalidadIndividualSexo,
   validarCompatibilidadDupla,
 } from '@/src/lib/sexo-rules'
-import { enviarCorreoInvitacionDupla } from '@/src/lib/notifications'
+import {
+  enviarCorreoInvitacionDupla,
+  enviarCorreoRespuestaDupla,
+} from '@/src/lib/notifications'
 
 const VALID_MODALIDADES: ModalidadEvento[] = MODALIDADES_EVENTO.map(
   (m) => m.code
@@ -246,20 +249,22 @@ export async function inscribirseEnEventoAction(
       }
     }
 
-    // 2. Idempotencia previa
+    // 2. Bloqueo estricto si el atleta ya tiene una inscripción activa (individual o dupla) en este evento
     const { data: existente } = await supabaseAdmin
       .from('inscripciones_eventos')
       .select('*')
       .eq('evento_id', payload.eventoId)
       .eq('usuario_id', user.id)
+      .neq('estado', 'CANCELADA')
       .maybeSingle()
 
     if (existente?.id) {
       revalidatePath('/dashboard')
       revalidatePath('/dashboard/competicion')
       return {
-        success: true,
+        success: false,
         alreadyRegistered: true,
+        error: 'Ya tienes una inscripción activa en este evento.',
         data: existente,
       }
     }
@@ -563,11 +568,12 @@ export async function enviarInvitacionDuplaAction(payload: {
       }
     }
 
-    // 3. Validar que NINGUNO de los dos esté ya inscrito en este evento
+    // 3. Validar que NINGUNO de los dos tenga ya una inscripción activa en este evento
     const { data: inscripcionesExistentes } = await supabaseAdmin
       .from('inscripciones_eventos')
       .select('id, usuario_id')
       .eq('evento_id', payload.eventoId)
+      .neq('estado', 'CANCELADA')
       .in('usuario_id', [user.id, payload.destinatarioId])
 
     if (inscripcionesExistentes && inscripcionesExistentes.length > 0) {
@@ -756,6 +762,7 @@ export async function aceptarInvitacionDuplaAction(
       .from('inscripciones_eventos')
       .select('id, usuario_id')
       .eq('evento_id', inv.evento_id)
+      .neq('estado', 'CANCELADA')
       .in('usuario_id', [inv.remitente_id, inv.destinatario_id])
 
     if (yaInscritos && yaInscritos.length > 0) {
@@ -785,16 +792,18 @@ export async function aceptarInvitacionDuplaAction(
       }
     }
 
-    // 4. Obtener nombres oficiales de ambos atletas
+    // 4. Obtener nombres y correos de ambos atletas (para notificar al remitente)
     const { data: perfiles } = await supabaseAdmin
       .from('usuarios')
-      .select('id, nombres')
+      .select('id, nombres, email')
       .in('id', [inv.remitente_id, inv.destinatario_id])
 
-    const nombreRemitente =
-      perfiles?.find((p) => p.id === inv.remitente_id)?.nombres || 'Atleta'
-    const nombreDestinatario =
-      perfiles?.find((p) => p.id === inv.destinatario_id)?.nombres || 'Atleta'
+    const perfilRemitente = perfiles?.find((p) => p.id === inv.remitente_id)
+    const perfilDestinatario = perfiles?.find(
+      (p) => p.id === inv.destinatario_id
+    )
+    const nombreRemitente = perfilRemitente?.nombres || 'Atleta'
+    const nombreDestinatario = perfilDestinatario?.nombres || 'Atleta'
 
     const equipoId = crypto.randomUUID()
 
@@ -872,6 +881,26 @@ export async function aceptarInvitacionDuplaAction(
       // No crítico
     }
 
+    // 8. Notificar por correo al remitente que su dupla aceptó la invitación (no bloqueante)
+    if (perfilRemitente?.email) {
+      await enviarCorreoRespuestaDupla({
+        decision: 'ACEPTADA',
+        remitente: {
+          nombre: nombreRemitente,
+          email: perfilRemitente.email,
+        },
+        destinatario: {
+          nombre: nombreDestinatario,
+        },
+        evento: {
+          id: evento.id,
+          nombre: evento.nombre,
+          fecha: evento.fecha_evento || null,
+        },
+        modalidad: inv.modalidad as ModalidadDupla,
+      })
+    }
+
     revalidatePath('/dashboard')
     revalidatePath('/dashboard/competicion')
     revalidatePath('/admin/eventos')
@@ -888,7 +917,7 @@ export async function aceptarInvitacionDuplaAction(
 }
 
 /**
- * Rechaza una invitación de Dupla (sin enviar correo).
+ * Rechaza una invitación de Dupla y notifica por correo a quien envió la invitación (remitente).
  * Valida obligatoriamente evento_id, estado INSCRIPCIONES_ABIERTAS y fecha futura.
  */
 export async function rechazarInvitacionDuplaAction(
@@ -911,7 +940,7 @@ export async function rechazarInvitacionDuplaAction(
 
     const { data: inv } = await supabaseAdmin
       .from('invitaciones_duplas')
-      .select('id, evento_id, destinatario_id, estado')
+      .select('id, evento_id, modalidad, remitente_id, destinatario_id, estado')
       .eq('id', invitacionId)
       .maybeSingle()
 
@@ -932,7 +961,7 @@ export async function rechazarInvitacionDuplaAction(
     // Validar que el evento asociado exista, esté abierto y sea futuro
     const { data: evento } = await supabaseAdmin
       .from('eventos')
-      .select('id, estado, fecha_evento')
+      .select('id, nombre, estado, fecha_evento')
       .eq('id', inv.evento_id)
       .maybeSingle()
 
@@ -960,6 +989,40 @@ export async function rechazarInvitacionDuplaAction(
         success: false,
         error: 'No se pudo rechazar la invitación.',
       }
+    }
+
+    // Notificar por correo al remitente que su invitación fue rechazada (no bloqueante)
+    try {
+      const { data: perfiles } = await supabaseAdmin
+        .from('usuarios')
+        .select('id, nombres, email')
+        .in('id', [inv.remitente_id, inv.destinatario_id])
+
+      const perfilRemitente = perfiles?.find((p) => p.id === inv.remitente_id)
+      const perfilDestinatario = perfiles?.find(
+        (p) => p.id === inv.destinatario_id
+      )
+
+      if (perfilRemitente?.email) {
+        await enviarCorreoRespuestaDupla({
+          decision: 'RECHAZADA',
+          remitente: {
+            nombre: perfilRemitente.nombres || 'Atleta Hyrox',
+            email: perfilRemitente.email,
+          },
+          destinatario: {
+            nombre: perfilDestinatario?.nombres || 'Atleta Hyrox',
+          },
+          evento: {
+            id: evento.id,
+            nombre: evento.nombre,
+            fecha: evento.fecha_evento || null,
+          },
+          modalidad: inv.modalidad as ModalidadDupla,
+        })
+      }
+    } catch {
+      // No crítico
     }
 
     revalidatePath('/dashboard')

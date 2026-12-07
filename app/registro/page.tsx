@@ -43,15 +43,14 @@ const STEP_EDITORIAL: Record<
     label: '(Identidad)',
     headlineTop: 'ENTRA A LA',
     headlineAccent: 'PISTA OFICIAL',
-    helper:
-      'Documento de identidad, nombre completo y categoría competitiva para tu ficha.',
+    helper: 'Documento de identidad y nombre completo para tu ficha y ranking.',
   },
   2: {
     code: '02 / 04',
     label: '(Perfil de Atleta)',
-    headlineTop: 'CONTACTO Y',
-    headlineAccent: 'NACIMIENTO',
-    helper: 'Tu correo será tu llave al portal multi-evento Hyrox Factory.',
+    headlineTop: 'CONTACTO,',
+    headlineAccent: 'EDAD Y SEXO',
+    helper: 'Completa tus datos de contacto, fecha de nacimiento y categoría competitiva.',
   },
   3: {
     code: '03 / 04',
@@ -83,18 +82,18 @@ export default function RegistroEditorialPage() {
   const submitLockRef = useRef(false)
   const [globalError, setGlobalError] = useState<string | null>(null)
 
-  // Paso 1: Identidad + Sexo / Categoría Competitiva + Campo Honeypot Anti-Bot
+  // Paso 1: Identidad + Campo Honeypot Anti-Bot
   const [tipoDoc, setTipoDoc] = useState('V')
   const [numeroDoc, setNumeroDoc] = useState('')
   const [nombres, setNombres] = useState('')
-  const [sexo, setSexo] = useState<SexoAtleta | ''>('')
   const [websiteHoneypot, setWebsiteHoneypot] = useState('')
 
-  // Paso 2: Correo, Teléfono y Fecha de Nacimiento
+  // Paso 2: Correo, Teléfono, Fecha de Nacimiento y Sexo / Categoría Competitiva
   const [email, setEmail] = useState('')
   const [countryCode, setCountryCode] = useState('+58')
   const [phoneRaw, setPhoneRaw] = useState('')
   const [fechaNacimiento, setFechaNacimiento] = useState('')
+  const [sexo, setSexo] = useState<SexoAtleta | ''>('')
 
   // Paso 3: Verificación OTP por Correo (Supabase Auth)
   const [otpSent, setOtpSent] = useState(false)
@@ -375,11 +374,6 @@ export default function RegistroEditorialPage() {
     if (nombres.trim().length < 3) {
       return toast.error('Ingresa tus nombres y apellidos completos.')
     }
-    if (!sexo) {
-      return toast.error(
-        'Selecciona tu categoría competitiva (Hombre o Mujer).'
-      )
-    }
     goToStep(2)
   }
 
@@ -396,6 +390,11 @@ export default function RegistroEditorialPage() {
     }
     if (!fechaNacimiento) {
       return toast.error('Selecciona tu fecha de nacimiento.')
+    }
+    if (!sexo) {
+      return toast.error(
+        'Selecciona tu género / categoría competitiva (Hombre o Mujer).'
+      )
     }
 
     submitLockRef.current = true
@@ -442,8 +441,8 @@ export default function RegistroEditorialPage() {
     setGlobalError(null)
 
     if (!sexo) {
-      toast.error('Debes seleccionar tu categoría competitiva.')
-      goToStep(1)
+      toast.error('Debes seleccionar tu género / categoría competitiva.')
+      goToStep(2)
       return
     }
     if (!emailVerified) {
@@ -612,7 +611,7 @@ export default function RegistroEditorialPage() {
 
             <AnimatePresence mode="wait" custom={direction}>
               {/* =============================================================
-                  PASO 01: IDENTIDAD (CÉDULA + NOMBRES + SEXO / CATEGORÍA)
+                  PASO 01: IDENTIDAD (CÉDULA + NOMBRES)
               ============================================================= */}
               {step === 1 && (
                 <motion.form
@@ -702,71 +701,11 @@ export default function RegistroEditorialPage() {
                     />
                   </div>
 
-                  {/* Selector Obligatorio de Sexo / Categoría Competitiva */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-extrabold uppercase tracking-widest text-[#080808]">
-                        Sexo / Categoría Competitiva *
-                      </span>
-                      {sexo && (
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-[#02A8B3]">
-                          ({sexo === 'M' ? 'Hombre' : 'Mujer'})
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      {(
-                        [
-                          { value: 'M' as const, label: 'Hombre', sub: 'Masculino' },
-                          { value: 'F' as const, label: 'Mujer', sub: 'Femenino' },
-                        ] as const
-                      ).map((opt) => {
-                        const active = sexo === opt.value
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => setSexo(opt.value)}
-                            aria-pressed={active}
-                            className={`h-16 px-4 border-2 flex flex-col items-start justify-center transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#080808] text-white border-[#080808]'
-                                : 'bg-white text-[#080808] border-black/20 hover:border-[#080808]'
-                            }`}
-                          >
-                            <div className="w-full flex items-center justify-between">
-                              <span
-                                className={`font-display text-2xl font-black uppercase leading-none ${
-                                  active ? 'text-[#02D7E5]' : 'text-[#080808]'
-                                }`}
-                              >
-                                {opt.label}
-                              </span>
-                              {active && (
-                                <Check className="w-4 h-4 text-[#02D7E5] stroke-[3]" />
-                              )}
-                            </div>
-                            <span
-                              className={`text-[10px] font-bold uppercase tracking-widest mt-1 ${
-                                active ? 'text-neutral-300' : 'text-neutral-500'
-                              }`}
-                            >
-                              Categoría {opt.sub}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
                   <div className="pt-2">
                     <button
                       type="submit"
                       disabled={
-                        numeroDoc.trim().length < 6 ||
-                        nombres.trim().length < 3 ||
-                        !sexo
+                        numeroDoc.trim().length < 6 || nombres.trim().length < 3
                       }
                       className="w-full h-14 bg-[#080808] hover:bg-neutral-900 text-white font-display text-xl font-extrabold uppercase tracking-wider flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-35"
                     >
@@ -778,7 +717,7 @@ export default function RegistroEditorialPage() {
               )}
 
               {/* =============================================================
-                  PASO 02: PERFIL DE ATLETA (EMAIL + TELÉFONO + NACIMIENTO)
+                  PASO 02: PERFIL DE ATLETA (EMAIL + TELÉFONO + NACIMIENTO + SEXO)
               ============================================================= */}
               {step === 2 && (
                 <motion.form
@@ -869,6 +808,64 @@ export default function RegistroEditorialPage() {
                     />
                   </div>
 
+                  {/* Selector Obligatorio de Género / Sexo junto a Fecha de Nacimiento */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold uppercase tracking-widest text-[#080808]">
+                        Género / Sexo *
+                      </span>
+                      {sexo && (
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-[#02A8B3]">
+                          ({sexo === 'M' ? 'Hombre' : 'Mujer'})
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      {(
+                        [
+                          { value: 'M' as const, label: 'Hombre', sub: 'Masculino' },
+                          { value: 'F' as const, label: 'Mujer', sub: 'Femenino' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = sexo === opt.value
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setSexo(opt.value)}
+                            aria-pressed={active}
+                            className={`h-16 px-4 border-2 flex flex-col items-start justify-center transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#080808] text-white border-[#080808]'
+                                : 'bg-white text-[#080808] border-black/20 hover:border-[#080808]'
+                            }`}
+                          >
+                            <div className="w-full flex items-center justify-between">
+                              <span
+                                className={`font-display text-2xl font-black uppercase leading-none ${
+                                  active ? 'text-[#02D7E5]' : 'text-[#080808]'
+                                }`}
+                              >
+                                {opt.label}
+                              </span>
+                              {active && (
+                                <Check className="w-4 h-4 text-[#02D7E5] stroke-[3]" />
+                              )}
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold uppercase tracking-widest mt-1 ${
+                                active ? 'text-neutral-300' : 'text-neutral-500'
+                              }`}
+                            >
+                              Categoría {opt.sub}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
                   <div className="pt-2">
                     <button
                       type="submit"
@@ -877,7 +874,8 @@ export default function RegistroEditorialPage() {
                         !email.trim() ||
                         !email.includes('@') ||
                         phoneRaw.length < 7 ||
-                        !fechaNacimiento
+                        !fechaNacimiento ||
+                        !sexo
                       }
                       className="w-full h-14 bg-[#080808] hover:bg-neutral-900 text-white font-display text-xl font-extrabold uppercase tracking-wider flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-35"
                     >

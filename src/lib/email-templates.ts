@@ -381,3 +381,148 @@ export function buildInvitacionDuplaEmail(params: {
 
   return { subject, html, text }
 }
+
+/**
+ * Plantilla 3: Correo de Confirmación o Rechazo de Dupla hacia quien envió la invitación (Remitente)
+ */
+export function buildRespuestaDuplaEmail(params: {
+  decision: 'ACEPTADA' | 'RECHAZADA'
+  remitenteNombre: string
+  destinatarioNombre: string
+  eventoNombre: string
+  eventoFecha: string | null
+  modalidad: ModalidadDupla
+  competicionUrl: string
+}): { subject: string; html: string; text: string } {
+  const primerNombreRemitente =
+    params.remitenteNombre.trim().split(/\s+/)[0] || 'Atleta'
+  const fechaLegible = formatFechaEvento12h(
+    params.eventoFecha,
+    'Fecha por confirmar'
+  )
+  const modalidadLabel =
+    MODALIDADES_LABELS[params.modalidad] || params.modalidad
+
+  if (params.decision === 'ACEPTADA') {
+    const subject = `¡${params.destinatarioNombre} aceptó tu invitación de dupla en ${params.eventoNombre}!`
+
+    const bodyHtml = `
+      <p style="margin:0 0 14px 0;font-size:16px;font-weight:800;color:#09090b;">
+        Hola, ${escapeHtml(primerNombreRemitente)}:
+      </p>
+      <p style="margin:0 0 18px 0;color:#18181b;">
+        <strong style="color:#09090b;">${escapeHtml(params.destinatarioNombre)}</strong> aceptó tu invitación de dupla. ¡Tu equipo está oficialmente confirmado e inscrito!
+      </p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:2px solid #09090b;border-bottom:1px solid rgba(9,9,11,0.22);margin:0 0 8px 0;">
+        <tr>
+          <td style="padding:10px 0;font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#18181b;width:36%;">
+            Tu Compañero/a
+          </td>
+          <td style="padding:10px 0;font-size:14px;font-weight:800;color:#09090b;">
+            ${escapeHtml(params.destinatarioNombre)}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#18181b;">
+            Evento
+          </td>
+          <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:14px;font-weight:800;color:#09090b;">
+            ${escapeHtml(params.eventoNombre)}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#18181b;">
+            Fecha y Hora
+          </td>
+          <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:14px;font-weight:700;color:#09090b;">
+            ${escapeHtml(fechaLegible)}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#18181b;">
+            Modalidad
+          </td>
+          <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:14px;font-weight:800;color:#09090b;">
+            ${escapeHtml(modalidadLabel)}
+          </td>
+        </tr>
+      </table>
+      <p style="margin:14px 0 0 0;font-size:13px;color:#18181b;">
+        Ambos ya aparecen inscritos bajo el mismo equipo. Desde tu centro de competición podrán consultar su dorsal compartido, tanda (heat) y hora de salida en cuanto sean publicados.
+      </p>
+    `
+
+    const html = renderBaseEmailLayout({
+      preheader: `${params.destinatarioNombre} aceptó tu invitación de dupla en ${params.eventoNombre}.`,
+      microTag: 'INVITACIÓN DE DUPLA ACEPTADA',
+      headlineLine1: 'DUPLA',
+      headlineLine2Cyan: 'CONFIRMADA',
+      bannerText: `${modalidadLabel} • ${params.eventoNombre}`,
+      bodyHtml,
+      ctaLabel: 'Ver Mi Competición',
+      ctaUrl: params.competicionUrl,
+      secondaryNote: `Si el botón no abre directamente, copia y pega este enlace en tu navegador: ${params.competicionUrl}`,
+    })
+
+    const text = `Hola ${primerNombreRemitente},\n\n${params.destinatarioNombre} aceptó tu invitación de dupla para ${params.eventoNombre}.\n\nFecha: ${fechaLegible}\nModalidad: ${modalidadLabel}\n\nAmbos ya están inscritos oficialmente bajo el mismo equipo. Consulta tu centro de competición aquí: ${params.competicionUrl}\n\n© 2026 Hyrox — Fitness Factory`
+
+    return { subject, html, text }
+  }
+
+  // Caso: RECHAZADA
+  const subject = `${params.destinatarioNombre} rechazó tu invitación de dupla en ${params.eventoNombre}`
+
+  const bodyHtml = `
+    <p style="margin:0 0 14px 0;font-size:16px;font-weight:800;color:#09090b;">
+      Hola, ${escapeHtml(primerNombreRemitente)}:
+    </p>
+    <p style="margin:0 0 18px 0;color:#18181b;">
+      Te informamos que <strong style="color:#09090b;">${escapeHtml(params.destinatarioNombre)}</strong> rechazó tu invitación para competir como dupla en <strong style="color:#09090b;">${escapeHtml(params.eventoNombre)}</strong>.
+    </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:2px solid #09090b;border-bottom:1px solid rgba(9,9,11,0.22);margin:0 0 8px 0;">
+      <tr>
+        <td style="padding:10px 0;font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#18181b;width:36%;">
+          Evento
+        </td>
+        <td style="padding:10px 0;font-size:14px;font-weight:800;color:#09090b;">
+          ${escapeHtml(params.eventoNombre)}
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#18181b;">
+          Fecha y Hora
+        </td>
+        <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:14px;font-weight:700;color:#09090b;">
+          ${escapeHtml(fechaLegible)}
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#18181b;">
+          Modalidad
+        </td>
+        <td style="padding:10px 0;border-top:1px solid rgba(9,9,11,0.14);font-size:14px;font-weight:800;color:#09090b;">
+          ${escapeHtml(modalidadLabel)}
+        </td>
+      </tr>
+    </table>
+    <p style="margin:14px 0 0 0;font-size:13px;color:#18181b;">
+      <strong style="color:#09090b;">Estado actual:</strong> aún no estás inscrito en este evento. Puedes ingresar a tu centro de competición ahora mismo para invitar a otro compañero o inscribirte en modalidad individual.
+    </p>
+  `
+
+  const html = renderBaseEmailLayout({
+    preheader: `${params.destinatarioNombre} rechazó tu invitación de dupla en ${params.eventoNombre}. Puedes invitar a otro compañero.`,
+    microTag: 'ACTUALIZACIÓN DE INVITACIÓN DE DUPLA',
+    headlineLine1: 'INVITACIÓN',
+    headlineLine2Cyan: 'RECHAZADA',
+    bannerText: `${params.eventoNombre} • ${modalidadLabel}`,
+    bodyHtml,
+    ctaLabel: 'Elegir Otro Compañero',
+    ctaUrl: params.competicionUrl,
+    secondaryNote: `Si el botón no abre directamente, copia y pega este enlace en tu navegador: ${params.competicionUrl}`,
+  })
+
+  const text = `Hola ${primerNombreRemitente},\n\n${params.destinatarioNombre} rechazó tu invitación para competir como dupla en ${params.eventoNombre} (${modalidadLabel} • ${fechaLegible}).\n\nAún no estás inscrito en este evento. Puedes elegir otro compañero o inscribirte individualmente aquí: ${params.competicionUrl}\n\n© 2026 Hyrox — Fitness Factory`
+
+  return { subject, html, text }
+}

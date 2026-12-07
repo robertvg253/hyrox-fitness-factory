@@ -12,9 +12,13 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import {
+  obtenerDatosPortalAtleta,
   obtenerEventosAbiertosFuturos,
   obtenerProximaAsignacionPista,
 } from '../src/lib/atleta-data'
+import { obtenerParticipantesAgrupadosEvento } from '../src/lib/duplas-grouping'
+import { buildRespuestaDuplaEmail } from '../src/lib/email-templates'
+import { parseTimeToMs } from '../src/utils/time'
 import {
   filtrarModalidadesPorSexo,
   obtenerSexoCompaneroRequerido,
@@ -134,6 +138,8 @@ async function main() {
   let atleta2Id = ''
   const atleta1Nombre = `Atleta E2E Hombre ${runId.slice(-4)}`
   const atleta2Nombre = `Atleta E2E Mujer ${runId.slice(-4)}`
+  const cedula1 = `VE2E1${runId.slice(-6)}`
+  const cedula2 = `VE2E2${runId.slice(-6)}`
   let columnaSexoEnDb = true
 
   let pastEventId = ''
@@ -156,8 +162,6 @@ async function main() {
       async () => {
         const email1 = `test_atleta_1_${runId}@hyrox-test.local`
         const email2 = `test_atleta_2_${runId}@hyrox-test.local`
-        const cedula1 = `VE2E1${runId.slice(-6)}`
-        const cedula2 = `VE2E2${runId.slice(-6)}`
         const ahoraIso = new Date().toISOString()
 
         // Crear Atleta 1 (Hombre 'M') en auth.users
@@ -479,18 +483,20 @@ async function main() {
     )
 
     // -------------------------------------------------------------------------
-    // TEST 4: Flujo de Duplas — Aceptación DUPLA_MIXTA ('M' + 'F') y Vínculo Atómico
+    // TEST 4: Dupla DUPLA_MIXTA — Vínculo Atómico, Estado INSCRITO en Ambos,
+    //         Agrupamiento Admin (1 fila [Remitente] & [Destinatario]),
+    //         Sincronización de Dorsal + Tiempo y Plantillas de Correo Respuesta
     // -------------------------------------------------------------------------
     const t4Ok = await executeTest(
       reports,
       'TEST 4',
-      'Flujo de Duplas — Aceptación DUPLA_MIXTA (M + F) y Vínculo Atómico',
+      'Dupla DUPLA_MIXTA — INSCRITO Ambos + 1 Fila Admin + Sync Dorsal/Tiempo + Correos',
       async () => {
         // 0. Validar compatibilidad cruzada antes de crear y aceptar
         const compat = validarCompatibilidadDupla('M', 'F', 'DUPLA_MIXTA')
         assert(compat.valid, `Compatibilidad inesperadamente rechazada: ${compat.error}`)
 
-        // 1. Nueva invitación Atleta 1 ('M') -> Atleta 2 ('F')
+        // 1. Nueva invitación Atleta 1 ('M', remitente) -> Atleta 2 ('F', destinatario)
         const { data: nuevaInv, error: invErr } = await supabaseAdmin
           .from('invitaciones_duplas')
           .insert({
@@ -543,32 +549,138 @@ async function main() {
           ])
         assert(!insErr, `Error insertando dupla atómicamente: ${insErr?.message}`)
 
-        // 3. Verificar exactamente 2 filas vinculadas por equipo_id y partner_usuario_id cruzado
-        const { data: filas, error: queryErr } = await supabaseAdmin
+        // 3. Verificar estado INSCRITO en /dashboard/competicion para AMBOS integrantes (remitente y destinatario)
+        const [portalAtleta1, portalAtleta2] = await Promise.all([
+          obtenerDatosPortalAtleta(atleta1Id),
+          obtenerDatosPortalAtleta(atleta2Id),
+        ])
+        const ins1 = portalAtleta1.misInscripcionesMap[futureTomorrowEventId]
+        const ins2 = portalAtleta2.misInscripcionesMap[futureTomorrowEventId]
+        assert(
+          Boolean(ins1 && ins1.estado === 'CONFIRMADA' && ins1.equipo_id === equipoId && ins1.partner_usuario_id === atleta2Id),
+          'El remitente (Atleta 1) no aparece como INSCRITO confirmado en /dashboard/competicion.'
+        )
+        assert(
+          Boolean(ins2 && ins2.estado === 'CONFIRMADA' && ins2.equipo_id === equipoId && ins2.partner_usuario_id === atleta1Id),
+          'El destinatario (Atleta 2) no aparece como INSCRITO confirmado en /dashboard/competicion.'
+        )
+
+        // 4. Verificar que la consulta del Admin agrupa el equipo_id en EXACTAMENTE 1 fila ordenada [Remitente] & [Destinatario]
+        const agrupadoInicial = await obtenerParticipantesAgrupadosEvento(futureTomorrowEventId)
+        assert(
+          agrupadoInicial.participantes.length === 1,
+          `Se esperaba 1 sola fila agrupada para la dupla en Admin, se hallaron ${agrupadoInicial.participantes.length}.`
+        )
+        const filaDupla = agrupadoInicial.participantes[0]
+        assert(
+          filaDupla.equipoId === equipoId &&
+            filaDupla.nombres === atleta1Nombre &&
+            filaDupla.partnerNombres === atleta2Nombre,
+          `Orden de dupla incorrecto: esperado "${atleta1Nombre} & ${atleta2Nombre}", recibido "${filaDupla.nombres} & ${filaDupla.partnerNombres}".`
+        )
+        assert(
+          filaDupla.cedulasTexto === `${cedula1} • ${cedula2}`,
+          `Cédulas combinadas incorrectas: esperado "${cedula1} • ${cedula2}", recibido "${filaDupla.cedulasTexto}".`
+        )
+
+        // 5. Sincronizar Dorsal + Tiempo Oficial (HH:MM:SS.mmm) a ambos miembros del equipo_id y verificar en BD
+        const dorsalCompartido = 'DUP-77'
+        const tiempoTexto = '00:44:12.345'
+        const parsedTime = parseTimeToMs(tiempoTexto)
+        assert(parsedTime.valid && parsedTime.tiempoMs === 2652345, 'Error parseando tiempo de prueba.')
+
+        const { error: syncDorsalErr } = await supabaseAdmin
           .from('inscripciones_eventos')
-          .select('id, usuario_id, modalidad, estado, equipo_id, partner_usuario_id, partner_nombres')
+          .update({ dorsal: dorsalCompartido })
           .eq('evento_id', futureTomorrowEventId)
-          .in('usuario_id', [atleta1Id, atleta2Id])
+          .eq('equipo_id', equipoId)
+        assert(!syncDorsalErr, `Error asignando dorsal compartido: ${syncDorsalErr?.message}`)
 
-        assert(!queryErr && filas?.length === 2, `Se esperaban exactamente 2 filas, se hallaron ${filas?.length ?? 0}.`)
+        const { error: syncTiempoErr } = await supabaseAdmin
+          .from('resultados_eventos')
+          .upsert(
+            [
+              {
+                evento_id: futureTomorrowEventId,
+                usuario_id: atleta1Id,
+                modalidad: 'DUPLA_MIXTA',
+                tiempo_ms: parsedTime.tiempoMs,
+                dorsal: dorsalCompartido,
+                partner_nombres: atleta2Nombre,
+                estado_participacion: 'CLASIFICADO',
+              },
+              {
+                evento_id: futureTomorrowEventId,
+                usuario_id: atleta2Id,
+                modalidad: 'DUPLA_MIXTA',
+                tiempo_ms: parsedTime.tiempoMs,
+                dorsal: dorsalCompartido,
+                partner_nombres: atleta1Nombre,
+                estado_participacion: 'CLASIFICADO',
+              },
+            ],
+            { onConflict: 'evento_id,usuario_id' }
+          )
+        assert(!syncTiempoErr, `Error sincronizando tiempo oficial de dupla: ${syncTiempoErr?.message}`)
 
-        const fila1 = filas.find((f) => f.usuario_id === atleta1Id)
-        const fila2 = filas.find((f) => f.usuario_id === atleta2Id)
-        assert(fila1 && fila2, 'Falta alguno de los dos atletas en inscripciones_eventos.')
+        const [{ data: insCheck }, { data: resCheck }, agrupadoPost] = await Promise.all([
+          supabaseAdmin
+            .from('inscripciones_eventos')
+            .select('usuario_id, dorsal, equipo_id')
+            .eq('evento_id', futureTomorrowEventId)
+            .eq('equipo_id', equipoId),
+          supabaseAdmin
+            .from('resultados_eventos')
+            .select('usuario_id, dorsal, tiempo_ms')
+            .eq('evento_id', futureTomorrowEventId)
+            .in('usuario_id', [atleta1Id, atleta2Id]),
+          obtenerParticipantesAgrupadosEvento(futureTomorrowEventId),
+        ])
+
         assert(
-          Boolean(fila1.equipo_id) && fila1.equipo_id === fila2.equipo_id && fila1.equipo_id === equipoId,
-          'equipo_id no coincide o es nulo entre ambos atletas.'
+          insCheck?.length === 2 && insCheck.every((r) => r.dorsal === dorsalCompartido),
+          'El dorsal compartido no se sincronizó en ambos integrantes.'
         )
         assert(
-          fila1.partner_usuario_id === atleta2Id && fila2.partner_usuario_id === atleta1Id,
-          'partner_usuario_id no está cruzado correctamente entre Atleta 1 y Atleta 2.'
+          resCheck?.length === 2 &&
+            resCheck.every((r) => r.tiempo_ms === 2652345 && r.dorsal === dorsalCompartido),
+          'El tiempo_ms y dorsal no se sincronizaron en ambos resultados_eventos.'
         )
         assert(
-          fila1.modalidad === 'DUPLA_MIXTA' && fila2.modalidad === 'DUPLA_MIXTA',
-          'Modalidad incorrecta en las filas de dupla.'
+          agrupadoPost.participantes.length === 1 &&
+            agrupadoPost.participantes[0].dorsal === dorsalCompartido &&
+            agrupadoPost.participantes[0].tiempoFormato === tiempoTexto,
+          'El agrupamiento post-tiempo no mantuvo 1 sola fila con el dorsal y tiempo sincronizado.'
         )
 
-        return `2 inscripciones DUPLA_MIXTA (M + F) confirmadas con equipo_id=${equipoId.slice(0, 8)}... y partner_usuario_id cruzado.`
+        // 6. Verificar plantillas de correo de respuesta de dupla (ACEPTADA y RECHAZADA al remitente)
+        const mailAceptada = buildRespuestaDuplaEmail({
+          decision: 'ACEPTADA',
+          remitenteNombre: atleta1Nombre,
+          destinatarioNombre: atleta2Nombre,
+          eventoNombre: 'Simulacro E2E',
+          eventoFecha: new Date(Date.now() + 86400000).toISOString(),
+          modalidad: 'DUPLA_MIXTA',
+          competicionUrl: 'https://hyrox.test/dashboard/competicion',
+        })
+        const mailRechazada = buildRespuestaDuplaEmail({
+          decision: 'RECHAZADA',
+          remitenteNombre: atleta1Nombre,
+          destinatarioNombre: atleta2Nombre,
+          eventoNombre: 'Simulacro E2E',
+          eventoFecha: new Date(Date.now() + 86400000).toISOString(),
+          modalidad: 'DUPLA_MIXTA',
+          competicionUrl: 'https://hyrox.test/dashboard/competicion',
+        })
+        assert(
+          mailAceptada.subject.includes('aceptó') &&
+            mailAceptada.html.includes('DUPLA') &&
+            mailRechazada.subject.includes('rechazó') &&
+            mailRechazada.html.includes('RECHAZADA'),
+          'Las plantillas de correo de respuesta de dupla no se generaron correctamente.'
+        )
+
+        return `Ambos INSCRITOS en portal + 1 fila Admin ("${filaDupla.nombres} & ${filaDupla.partnerNombres}", CI ${filaDupla.cedulasTexto}) + dorsal ${dorsalCompartido} y tiempo ${tiempoTexto} sincronizados + correos OK.`
       }
     )
 
@@ -668,6 +780,12 @@ async function main() {
 
     try {
       if (createdEventIds.length > 0) {
+        const { error: errResEv } = await supabaseAdmin
+          .from('resultados_eventos')
+          .delete()
+          .in('evento_id', createdEventIds)
+        if (errResEv) cleanupErrors.push(`resultados_eventos(eventos): ${errResEv.message}`)
+
         const { error } = await supabaseAdmin
           .from('invitaciones_duplas')
           .delete()
@@ -682,6 +800,11 @@ async function main() {
       }
 
       if (createdAuthUserIds.length > 0) {
+        const { error: errResUsr } = await supabaseAdmin
+          .from('resultados_eventos')
+          .delete()
+          .in('usuario_id', createdAuthUserIds)
+        if (errResUsr) cleanupErrors.push(`resultados_eventos(usuarios): ${errResUsr.message}`)
         const { error: errInvRem } = await supabaseAdmin
           .from('invitaciones_duplas')
           .delete()

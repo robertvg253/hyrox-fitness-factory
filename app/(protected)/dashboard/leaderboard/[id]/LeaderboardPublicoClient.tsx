@@ -27,7 +27,9 @@ import { formatMsToTime } from '@/src/utils/time'
 export interface AtletaPublicoItem {
   id: string
   eventoId: string
+  equipoId?: string | null
   usuarioId: string
+  partnerUsuarioId?: string | null
   dorsal?: string | null
   nombres: string
   partnerNombres?: string | null
@@ -176,7 +178,10 @@ export default function LeaderboardPublicoClient({
   const totalDNF = itemsRankeados.filter((i) => i.posicion === null).length
 
   const miResultadoEnTab = useMemo(() => {
-    return itemsRankeados.find((i) => i.usuarioId === currentUserId)
+    return itemsRankeados.find(
+      (i) =>
+        i.usuarioId === currentUserId || i.partnerUsuarioId === currentUserId
+    )
   }, [itemsRankeados, currentUserId])
 
   return (
@@ -314,7 +319,7 @@ export default function LeaderboardPublicoClient({
                   <p className="text-xs text-white font-semibold truncate max-w-[165px]">
                     {miResultadoEnTab.nombres}
                     {miResultadoEnTab.partnerNombres
-                      ? ` + ${miResultadoEnTab.partnerNombres}`
+                      ? ` & ${miResultadoEnTab.partnerNombres}`
                       : ''}
                   </p>
                 </div>
@@ -441,7 +446,9 @@ export default function LeaderboardPublicoClient({
                     </tr>
                   ) : (
                     itemsFiltrados.map((item) => {
-                      const esYo = item.usuarioId === currentUserId
+                      const esYo =
+                        item.usuarioId === currentUserId ||
+                        item.partnerUsuarioId === currentUserId
                       const esDNF = item.posicion === null
 
                       let badgePosicion: React.ReactNode = null
@@ -479,7 +486,7 @@ export default function LeaderboardPublicoClient({
 
                       return (
                         <tr
-                          key={`${item.eventoId}-${item.usuarioId}`}
+                          key={item.id}
                           className={`transition-colors hover:bg-white/[0.03] ${
                             esYo ? 'bg-[#02D7E5]/10 border-l-2 border-[#02D7E5]' : ''
                           }`}
@@ -517,10 +524,19 @@ export default function LeaderboardPublicoClient({
                             </div>
                             {item.partnerNombres && (
                               <div className="text-[10px] text-zinc-400 font-medium flex items-center gap-1 mt-0.5">
-                                <span className="text-zinc-600">+</span>
-                                <span className="truncate max-w-[140px]">
-                                  {item.partnerNombres}
-                                </span>
+                                <span className="text-[#02D7E5] font-bold">&amp;</span>
+                                {item.partnerUsuarioId ? (
+                                  <Link
+                                    href={`/dashboard/atletas/${item.partnerUsuarioId}`}
+                                    className="truncate max-w-[140px] hover:text-[#02D7E5] hover:underline underline-offset-2 transition-colors"
+                                  >
+                                    {item.partnerNombres}
+                                  </Link>
+                                ) : (
+                                  <span className="truncate max-w-[140px]">
+                                    {item.partnerNombres}
+                                  </span>
+                                )}
                               </div>
                             )}
                           </td>

@@ -14,6 +14,7 @@ import { registrarTiempoEventoMsAction } from '@/app/admin/(protected)/eventos/a
 interface InlineTiempoCellProps {
   eventoId: string
   usuarioId: string
+  equipoId?: string | null
   atletaNombre: string
   modalidad: ModalidadEvento
   tiempoMs: number | null
@@ -29,6 +30,7 @@ interface InlineTiempoCellProps {
 export default function InlineTiempoCell({
   eventoId,
   usuarioId,
+  equipoId,
   atletaNombre,
   modalidad,
   tiempoMs,
@@ -94,6 +96,7 @@ export default function InlineTiempoCell({
       const res = await registrarTiempoEventoMsAction({
         eventoId,
         usuarioId,
+        equipoId: equipoId || null,
         modalidad,
         tiempoTexto: limpio,
         dorsal: dorsal || null,

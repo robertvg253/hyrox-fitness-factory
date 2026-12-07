@@ -37,12 +37,16 @@ import { formatDiffMs, formatHora12h } from '@/src/utils/time'
 export interface AtletaLeaderboardItem {
   id: string
   eventoId: string
+  equipoId?: string | null
   usuarioId: string
+  partnerUsuarioId?: string | null
   dorsal?: string | null
   posicion: number | null
   nombres: string
   partnerNombres?: string | null
   cedula?: string
+  partnerCedula?: string
+  cedulasTexto?: string
   modalidad: ModalidadEvento
   categoriaId?: string | null
   categoriaNombre?: string | null
@@ -227,7 +231,9 @@ export default function LeaderboardOficialClient({
       const matchBusqueda =
         item.nombres.toLowerCase().includes(q) ||
         (item.partnerNombres && item.partnerNombres.toLowerCase().includes(q)) ||
-        (item.cedula && item.cedula.includes(q)) ||
+        (item.cedula && item.cedula.toLowerCase().includes(q)) ||
+        (item.partnerCedula && item.partnerCedula.toLowerCase().includes(q)) ||
+        (item.cedulasTexto && item.cedulasTexto.toLowerCase().includes(q)) ||
         matchDorsal
 
       return matchHeat && matchBusqueda
@@ -676,9 +682,9 @@ export default function LeaderboardOficialClient({
                               )}
                             </p>
                           </div>
-                          {item.cedula && (
+                          {(item.cedulasTexto || item.cedula) && (
                             <p className="text-[10px] text-zinc-500">
-                              CI: {item.cedula}
+                              CI: {item.cedulasTexto || item.cedula}
                             </p>
                           )}
                         </div>
@@ -718,7 +724,12 @@ export default function LeaderboardOficialClient({
                         <InlineTiempoCell
                           eventoId={item.eventoId}
                           usuarioId={item.usuarioId}
-                          atletaNombre={item.nombres}
+                          equipoId={item.equipoId || null}
+                          atletaNombre={
+                            item.partnerNombres
+                              ? `${item.nombres} & ${item.partnerNombres}`
+                              : item.nombres
+                          }
                           modalidad={item.modalidad}
                           tiempoMs={item.tiempoMs}
                           dorsal={item.dorsal}

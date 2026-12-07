@@ -306,10 +306,12 @@ export async function obtenerDatosPortalAtleta(
   const eventoConRankingReciente =
     eventosOrdenDesc.find((e) => e.tabla_liberada) || null
 
-  // Inscripciones del atleta
+  // Inscripciones activas del atleta (tanto individuales como duplas: remitente o destinatario)
   const misInscripcionesMap: Record<string, InscripcionEvento> = {}
   ;(misInscripciones || []).forEach((ins: any) => {
-    misInscripcionesMap[ins.evento_id] = ins as InscripcionEvento
+    if (ins.estado !== 'CANCELADA') {
+      misInscripcionesMap[ins.evento_id] = ins as InscripcionEvento
+    }
   })
 
   // Enriquecer invitaciones de dupla (sin exponer correos ni cédulas)

@@ -11,82 +11,18 @@ import {
   Evento,
   ModalidadEvento,
   MODALIDADES_EVENTO,
-  MODALIDADES_LABELS,
 } from '@/src/types'
 import { formatMsToTime, resolveTiempoMs } from '@/src/utils/time'
+import {
+  agruparRegistrosPorEquipo,
+  inferirModalidadOficial,
+  RawParticipanteAgrupable,
+} from '@/src/lib/duplas-grouping'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 const ALL_MODALIDADES: ModalidadEvento[] = MODALIDADES_EVENTO.map((m) => m.code)
-
-function inferirModalidadPublica(
-  nombreCategoria: string | null,
-  tipoCategoria: string | null,
-  partnerNombres: string | null,
-  modalidadDirecta?: string | null
-): {
-  modalidad: ModalidadEvento
-  categoriaNombre: string
-  categoriaTipo: 'individual' | 'dupla'
-} {
-  if (
-    modalidadDirecta &&
-    ALL_MODALIDADES.includes(modalidadDirecta as ModalidadEvento)
-  ) {
-    const mod = modalidadDirecta as ModalidadEvento
-    const esDupla = mod.startsWith('DUPLA_') || Boolean(partnerNombres?.trim())
-    return {
-      modalidad: mod,
-      categoriaNombre: nombreCategoria || MODALIDADES_LABELS[mod],
-      categoriaTipo: esDupla ? 'dupla' : 'individual',
-    }
-  }
-
-  const n = (nombreCategoria || '').toLowerCase()
-  const t = (tipoCategoria || '').toLowerCase()
-  const esDupla =
-    t === 'dupla' ||
-    t === 'duplas' ||
-    n.includes('dupla') ||
-    Boolean(partnerNombres?.trim())
-
-  if (esDupla) {
-    if (n.includes('mixt')) {
-      return {
-        modalidad: 'DUPLA_MIXTA',
-        categoriaNombre: nombreCategoria || MODALIDADES_LABELS.DUPLA_MIXTA,
-        categoriaTipo: 'dupla',
-      }
-    }
-    if (n.includes('fem') || n.includes('mujer')) {
-      return {
-        modalidad: 'DUPLA_F',
-        categoriaNombre: nombreCategoria || MODALIDADES_LABELS.DUPLA_F,
-        categoriaTipo: 'dupla',
-      }
-    }
-    return {
-      modalidad: 'DUPLA_M',
-      categoriaNombre: nombreCategoria || MODALIDADES_LABELS.DUPLA_M,
-      categoriaTipo: 'dupla',
-    }
-  }
-
-  if (n.includes('fem') || n.includes('mujer')) {
-    return {
-      modalidad: 'INDIVIDUAL_F',
-      categoriaNombre: nombreCategoria || MODALIDADES_LABELS.INDIVIDUAL_F,
-      categoriaTipo: 'individual',
-    }
-  }
-
-  return {
-    modalidad: 'INDIVIDUAL_M',
-    categoriaNombre: nombreCategoria || MODALIDADES_LABELS.INDIVIDUAL_M,
-    categoriaTipo: 'individual',
-  }
-}
 
 interface PageProps {
   params: Promise<{ id: string }>
@@ -115,12 +51,54 @@ export default async function LeaderboardPublicoPage({ params }: PageProps) {
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   )
 
-  // 2. ÚNICA FUENTE DE VERDAD: Obtener todos los eventos desde public.eventos (ocultando ARCHIVADO al atleta)
-  const { data: eventosData } = await supabaseAdmin
-    .from('eventos')
-    .select('*')
-    .neq('estado', 'ARCHIVADO')
-    .order('created_at', { ascending: false })
+  // 2. Consultar eventos, categorías, nombres públicos, resultados, inscripciones e invitaciones aceptadas
+  const [
+    { data: eventosData },
+    { data: categoriasData },
+    { data: directUsers },
+    { data: resultadosData },
+    { data: inscripcionesData },
+    { data: participantesData },
+    { data: invitacionesAceptadas },
+  ] = await Promise.all([
+    supabaseAdmin
+      .from('eventos')
+      .select('*')
+      .neq('estado', 'ARCHIVADO')
+      .order('created_at', { ascending: false }),
+    supabaseAdmin
+      .from('categorias')
+      .select('id, nombre, tipo')
+      .order('nombre', { ascending: true }),
+    // Privacidad: solo id y nombres (cero cédula, correo ni teléfono en leaderboard público)
+    supabaseAdmin.from('usuarios').select('id, nombres'),
+    supabaseAdmin.from('resultados_eventos').select('*'),
+    supabaseAdmin.from('inscripciones_eventos').select('*'),
+    supabaseAdmin.from('participantes_simulacion').select(`
+      id,
+      simulacion_id,
+      evento_id,
+      usuario_id,
+      dorsal,
+      heat_asignado,
+      salida_asignada,
+      tiempo_resultado_segundos,
+      tiempo_ms,
+      partner_nombres,
+      modalidad,
+      categoria_id,
+      categorias:categoria_id (
+        id,
+        nombre,
+        tipo
+      )
+    `),
+    supabaseAdmin
+      .from('invitaciones_duplas')
+      .select('equipo_id, remitente_id')
+      .eq('estado', 'ACEPTADA')
+      .not('equipo_id', 'is', null),
+  ])
 
   const eventosList: Evento[] = (eventosData || []).map((ev: any) => ({
     id: ev.id,
@@ -161,130 +139,135 @@ export default async function LeaderboardPublicoPage({ params }: PageProps) {
     )
   }
 
-  // 3. Obtener categorías oficiales y directorio de usuarios
-  const { data: categoriasData } = await supabaseAdmin
-    .from('categorias')
-    .select('id, nombre, tipo')
-    .order('nombre', { ascending: true })
-
   const categorias: Categoria[] = (categoriasData || []) as Categoria[]
   const catMap = new Map(categorias.map((c) => [c.id, c]))
 
-  const { data: directUsers } = await supabaseAdmin
-    .from('usuarios')
-    .select('id, nombres, cedula')
+  const usuariosMap = new Map<string, { id: string; nombres: string }>()
+  directUsers?.forEach((u: any) => {
+    usuariosMap.set(u.id, {
+      id: u.id,
+      nombres: u.nombres || 'Atleta Sin Nombre',
+    })
+  })
 
-  const usuariosMap = new Map<string, { id: string; nombres: string; cedula?: string }>()
-  directUsers?.forEach((u: any) => usuariosMap.set(u.id, u))
+  const remitentesPorEquipo = new Map<string, string>()
+  invitacionesAceptadas?.forEach((inv: any) => {
+    if (inv.equipo_id && inv.remitente_id) {
+      remitentesPorEquipo.set(inv.equipo_id, inv.remitente_id)
+    }
+  })
 
-  // 4. Construir mapa de items por evento
   // BLINDAJE ESTRICTO: Solo poblar items para eventos con tabla_liberada === true
   const eventosLiberadosSet = new Set(
     eventosList.filter((e) => Boolean(e.tabla_liberada)).map((e) => e.id)
   )
-  const itemsPorEvento: Record<string, AtletaPublicoItem[]> = {}
-  const pairProcessed = new Set<string>()
 
-  const { data: resultadosData } = await supabaseAdmin
-    .from('resultados_eventos')
-    .select('*')
-
-  const { data: inscripcionesData } = await supabaseAdmin
-    .from('inscripciones_eventos')
-    .select('*')
-
-  const { data: participantesData } = await supabaseAdmin
-    .from('participantes_simulacion')
-    .select(`
-      id,
-      simulacion_id,
-      usuario_id,
-      dorsal,
-      heat_asignado,
-      salida_asignada,
-      tiempo_resultado_segundos,
-      tiempo_ms,
-      partner_nombres,
-      modalidad,
-      categoria_id,
-      categorias:categoria_id (
-        id,
-        nombre,
-        tipo
-      )
-    `)
-
-  const addPublicItem = (
-    eventoId: string,
-    raw: {
-      id: string
-      usuarioId: string
-      dorsal?: string | null
-      partnerNombres?: string | null
-      categoriaId?: string | null
-      categoriaNombre?: string | null
-      categoriaTipoRaw?: string | null
-      modalidadDirecta?: string | null
-      tiempoMs: number | null
-    }
-  ) => {
-    // Si la tabla del evento NO está liberada, jamás exponer filas ni estados DNF al cliente
-    if (!eventosLiberadosSet.has(eventoId)) return
-
-    const key = `${eventoId}:${raw.usuarioId}`
-    if (pairProcessed.has(key)) return
-    pairProcessed.add(key)
-
-    const usr = usuariosMap.get(raw.usuarioId)
-    const { modalidad, categoriaNombre, categoriaTipo } =
-      inferirModalidadPublica(
-        raw.categoriaNombre || null,
-        raw.categoriaTipoRaw || null,
-        raw.partnerNombres || null,
-        raw.modalidadDirecta
-      )
-
-    const validMs =
-      typeof raw.tiempoMs === 'number' && raw.tiempoMs > 0 ? raw.tiempoMs : null
-
-    const list = itemsPorEvento[eventoId] || []
-    list.push({
-      id: raw.id,
-      eventoId,
-      usuarioId: raw.usuarioId,
-      dorsal: raw.dorsal || null,
-      nombres: usr?.nombres || 'Atleta Sin Nombre',
-      partnerNombres: raw.partnerNombres?.trim() || null,
-      modalidad,
-      categoriaId: raw.categoriaId || modalidad,
-      categoriaNombre,
-      categoriaTipo,
-      tiempoMs: validMs,
-      tiempoFormato: formatMsToTime(validMs, 'DNF'),
-    })
-    itemsPorEvento[eventoId] = list
+  interface RawPublicRecord {
+    id: string
+    eventoId: string
+    usuarioId: string
+    equipoId: string | null
+    partnerUsuarioId: string | null
+    dorsal: string | null
+    partnerNombres: string | null
+    categoriaId: string | null
+    categoriaNombre: string | null
+    categoriaTipoRaw: string | null
+    modalidadDirecta: string | null
+    tiempoMs: number | null
+    createdAt: string | null
   }
+
+  const consolidatedMap = new Map<string, RawPublicRecord>()
+
+  const mergePublic = (
+    eventoId: string,
+    usuarioId: string,
+    partial: Partial<RawPublicRecord> & { id: string }
+  ) => {
+    if (!eventosLiberadosSet.has(eventoId)) return
+    const key = `${eventoId}:${usuarioId}`
+    const existing = consolidatedMap.get(key)
+    if (!existing) {
+      consolidatedMap.set(key, {
+        id: partial.id,
+        eventoId,
+        usuarioId,
+        equipoId: partial.equipoId ?? null,
+        partnerUsuarioId: partial.partnerUsuarioId ?? null,
+        dorsal: partial.dorsal ?? null,
+        partnerNombres: partial.partnerNombres ?? null,
+        categoriaId: partial.categoriaId ?? null,
+        categoriaNombre: partial.categoriaNombre ?? null,
+        categoriaTipoRaw: partial.categoriaTipoRaw ?? null,
+        modalidadDirecta: partial.modalidadDirecta ?? null,
+        tiempoMs:
+          typeof partial.tiempoMs === 'number' && partial.tiempoMs > 0
+            ? partial.tiempoMs
+            : null,
+        createdAt: partial.createdAt ?? null,
+      })
+    } else {
+      consolidatedMap.set(key, {
+        ...existing,
+        equipoId: existing.equipoId || partial.equipoId || null,
+        partnerUsuarioId:
+          existing.partnerUsuarioId || partial.partnerUsuarioId || null,
+        dorsal: existing.dorsal || partial.dorsal || null,
+        partnerNombres:
+          existing.partnerNombres || partial.partnerNombres || null,
+        categoriaId: existing.categoriaId || partial.categoriaId || null,
+        categoriaNombre:
+          existing.categoriaNombre || partial.categoriaNombre || null,
+        categoriaTipoRaw:
+          existing.categoriaTipoRaw || partial.categoriaTipoRaw || null,
+        modalidadDirecta:
+          existing.modalidadDirecta || partial.modalidadDirecta || null,
+        tiempoMs:
+          existing.tiempoMs && existing.tiempoMs > 0
+            ? existing.tiempoMs
+            : typeof partial.tiempoMs === 'number' && partial.tiempoMs > 0
+            ? partial.tiempoMs
+            : null,
+        createdAt: existing.createdAt || partial.createdAt || null,
+      })
+    }
+  }
+
+  inscripcionesData?.forEach((ins: any) => {
+    if (!ins.evento_id || !ins.usuario_id || ins.estado === 'CANCELADA') return
+    mergePublic(ins.evento_id, ins.usuario_id, {
+      id: ins.id,
+      equipoId: ins.equipo_id || null,
+      partnerUsuarioId: ins.partner_usuario_id || null,
+      dorsal: ins.dorsal,
+      partnerNombres: ins.partner_nombres,
+      modalidadDirecta: ins.modalidad,
+      tiempoMs: null,
+      createdAt: ins.created_at || null,
+    })
+  })
 
   resultadosData?.forEach((r: any) => {
     if (!r.evento_id || !r.usuario_id) return
-    addPublicItem(r.evento_id, {
+    mergePublic(r.evento_id, r.usuario_id, {
       id: r.id,
-      usuarioId: r.usuario_id,
       dorsal: r.dorsal,
       partnerNombres: r.partner_nombres,
       modalidadDirecta: r.modalidad,
       tiempoMs: typeof r.tiempo_ms === 'number' ? r.tiempo_ms : null,
+      createdAt: r.created_at || null,
     })
   })
 
   participantesData?.forEach((p: any) => {
-    if (!p.simulacion_id || !p.usuario_id) return
+    const targetEventoId = p.evento_id || p.simulacion_id
+    if (!targetEventoId || !p.usuario_id) return
     const catRel = Array.isArray(p.categorias) ? p.categorias[0] : p.categorias
     const catObj = p.categoria_id ? catMap.get(p.categoria_id) || catRel : catRel
 
-    addPublicItem(p.simulacion_id, {
+    mergePublic(targetEventoId, p.usuario_id, {
       id: p.id,
-      usuarioId: p.usuario_id,
       dorsal: p.dorsal,
       partnerNombres: p.partner_nombres,
       categoriaId: p.categoria_id || catRel?.id || null,
@@ -295,16 +278,64 @@ export default async function LeaderboardPublicoPage({ params }: PageProps) {
     })
   })
 
-  inscripcionesData?.forEach((ins: any) => {
-    if (!ins.evento_id || !ins.usuario_id) return
-    addPublicItem(ins.evento_id, {
-      id: ins.id,
-      usuarioId: ins.usuario_id,
-      dorsal: ins.dorsal,
-      partnerNombres: ins.partner_nombres,
-      modalidadDirecta: ins.modalidad,
-      tiempoMs: null,
+  const registrosPlanos: RawParticipanteAgrupable[] = Array.from(
+    consolidatedMap.values()
+  ).map((rec) => {
+    const { modalidad, categoriaNombre, categoriaTipo } =
+      inferirModalidadOficial(
+        rec.categoriaNombre,
+        rec.categoriaTipoRaw,
+        rec.partnerNombres,
+        rec.modalidadDirecta
+      )
+
+    return {
+      id: rec.id,
+      eventoId: rec.eventoId,
+      usuarioId: rec.usuarioId,
+      equipoId: rec.equipoId,
+      partnerUsuarioId: rec.partnerUsuarioId,
+      partnerNombres: rec.partnerNombres,
+      dorsal: rec.dorsal,
+      modalidad,
+      categoriaId: rec.categoriaId || modalidad,
+      categoriaNombre,
+      categoriaTipo,
+      tiempoMs:
+        typeof rec.tiempoMs === 'number' && rec.tiempoMs > 0
+          ? rec.tiempoMs
+          : null,
+      promedioMs: 0,
+      createdAt: rec.createdAt,
+    }
+  })
+
+  const agrupados = agruparRegistrosPorEquipo({
+    registros: registrosPlanos,
+    usuariosMap,
+    remitentesPorEquipo,
+  })
+
+  const itemsPorEvento: Record<string, AtletaPublicoItem[]> = {}
+  agrupados.forEach((g) => {
+    const list = itemsPorEvento[g.eventoId] || []
+    list.push({
+      id: g.id,
+      eventoId: g.eventoId,
+      equipoId: g.equipoId,
+      usuarioId: g.usuarioId,
+      partnerUsuarioId: g.partnerUsuarioId,
+      dorsal: g.dorsal,
+      nombres: g.nombres,
+      partnerNombres: g.partnerNombres,
+      modalidad: g.modalidad,
+      categoriaId: g.categoriaId,
+      categoriaNombre: g.categoriaNombre,
+      categoriaTipo: g.categoriaTipo,
+      tiempoMs: g.tiempoMs,
+      tiempoFormato: formatMsToTime(g.tiempoMs, 'DNF'),
     })
+    itemsPorEvento[g.eventoId] = list
   })
 
   return (

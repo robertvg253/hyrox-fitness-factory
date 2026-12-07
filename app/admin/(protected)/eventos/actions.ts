@@ -1,5 +1,6 @@
 'use server'
 
+import crypto from 'node:crypto'
 import { createClient } from '@/src/utils/supabase/server'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { revalidatePath } from 'next/cache'
@@ -633,12 +634,108 @@ export async function toggleTablaLiberadaEventoAction(
   }
 }
 
+interface MiembroEquipoResuelto {
+  usuarioId: string
+  equipoId: string | null
+  partnerUsuarioId: string | null
+  partnerNombres: string | null
+  dorsal: string | null
+  heatAsignado: string | null
+  salidaAsignada: string | null
+}
+
+/**
+ * Resuelve todos los integrantes vinculados por equipo_id (o partner_usuario_id)
+ * dentro de un evento para que cualquier actualización de dorsal, heat, salida o tiempo_ms
+ * se sincronice atómicamente en ambos atletas.
+ */
+async function resolverMiembrosEquipoAdmin(
+  supabaseAdmin: ReturnType<typeof getAdminClient>,
+  eventoId: string,
+  usuarioId: string,
+  equipoIdParam?: string | null
+): Promise<MiembroEquipoResuelto[]> {
+  let equipoId = equipoIdParam || null
+
+  const { data: insActual } = await supabaseAdmin
+    .from('inscripciones_eventos')
+    .select(
+      'usuario_id, equipo_id, partner_usuario_id, partner_nombres, dorsal, heat_asignado, salida_asignada'
+    )
+    .eq('evento_id', eventoId)
+    .eq('usuario_id', usuarioId)
+    .maybeSingle()
+
+  if (!equipoId && insActual?.equipo_id) {
+    equipoId = insActual.equipo_id
+  }
+
+  if (equipoId) {
+    const { data: miembrosEquipo } = await supabaseAdmin
+      .from('inscripciones_eventos')
+      .select(
+        'usuario_id, equipo_id, partner_usuario_id, partner_nombres, dorsal, heat_asignado, salida_asignada'
+      )
+      .eq('evento_id', eventoId)
+      .eq('equipo_id', equipoId)
+
+    if (miembrosEquipo && miembrosEquipo.length > 0) {
+      return miembrosEquipo.map((m: any) => ({
+        usuarioId: m.usuario_id,
+        equipoId: m.equipo_id || equipoId,
+        partnerUsuarioId: m.partner_usuario_id || null,
+        partnerNombres: m.partner_nombres || null,
+        dorsal: m.dorsal || null,
+        heatAsignado: m.heat_asignado || null,
+        salidaAsignada: m.salida_asignada || null,
+      }))
+    }
+  }
+
+  if (insActual?.partner_usuario_id) {
+    const { data: parRows } = await supabaseAdmin
+      .from('inscripciones_eventos')
+      .select(
+        'usuario_id, equipo_id, partner_usuario_id, partner_nombres, dorsal, heat_asignado, salida_asignada'
+      )
+      .eq('evento_id', eventoId)
+      .in('usuario_id', [usuarioId, insActual.partner_usuario_id])
+
+    if (parRows && parRows.length > 0) {
+      return parRows.map((m: any) => ({
+        usuarioId: m.usuario_id,
+        equipoId: m.equipo_id || equipoId,
+        partnerUsuarioId: m.partner_usuario_id || null,
+        partnerNombres: m.partner_nombres || null,
+        dorsal: m.dorsal || null,
+        heatAsignado: m.heat_asignado || null,
+        salidaAsignada: m.salida_asignada || null,
+      }))
+    }
+  }
+
+  return [
+    {
+      usuarioId,
+      equipoId,
+      partnerUsuarioId: insActual?.partner_usuario_id || null,
+      partnerNombres: insActual?.partner_nombres || null,
+      dorsal: insActual?.dorsal || null,
+      heatAsignado: insActual?.heat_asignado || null,
+      salidaAsignada: insActual?.salida_asignada || null,
+    },
+  ]
+}
+
 /**
  * 8. Registrar / Actualizar Tiempo Oficial en Milisegundos (HH:MM:SS.mmm -> tiempo_ms BIGINT)
+ *    Si el atleta pertenece a una dupla (equipo_id), sincroniza el MISMO tiempo_ms, dorsal y heat
+ *    en las filas de ambos integrantes en public.resultados_eventos.
  */
 export async function registrarTiempoEventoMsAction(payload: {
   eventoId: string
   usuarioId: string
+  equipoId?: string | null
   modalidad: ModalidadEvento
   tiempoTexto: string
   dorsal?: string | null
@@ -672,23 +769,35 @@ export async function registrarTiempoEventoMsAction(payload: {
       : 'INDIVIDUAL_M'
 
     const supabaseAdmin = getAdminClient()
+    const miembros = await resolverMiembrosEquipoAdmin(
+      supabaseAdmin,
+      payload.eventoId,
+      payload.usuarioId,
+      payload.equipoId
+    )
+
+    const nowIso = new Date().toISOString()
+
+    // Upsert sincronizado en resultados_eventos para todos los miembros del equipo (1 individual o 2 dupla)
+    const filasResultados = miembros.map((m) => ({
+      evento_id: payload.eventoId,
+      usuario_id: m.usuarioId,
+      modalidad: modalidadValida,
+      tiempo_ms: tiempoMs,
+      dorsal: payload.dorsal ?? m.dorsal ?? null,
+      heat_asignado: payload.heatAsignado ?? m.heatAsignado ?? null,
+      salida_asignada: m.salidaAsignada ?? null,
+      partner_nombres:
+        miembros.length > 1
+          ? m.partnerNombres || null
+          : payload.partnerNombres ?? m.partnerNombres ?? null,
+      estado_participacion: 'CLASIFICADO',
+      updated_at: nowIso,
+    }))
 
     const { error: resErr } = await supabaseAdmin
       .from('resultados_eventos')
-      .upsert(
-        {
-          evento_id: payload.eventoId,
-          usuario_id: payload.usuarioId,
-          modalidad: modalidadValida,
-          tiempo_ms: tiempoMs,
-          dorsal: payload.dorsal || null,
-          heat_asignado: payload.heatAsignado || null,
-          partner_nombres: payload.partnerNombres || null,
-          estado_participacion: 'CLASIFICADO',
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'evento_id,usuario_id' }
-      )
+      .upsert(filasResultados, { onConflict: 'evento_id,usuario_id' })
 
     if (resErr) {
       console.warn(
@@ -697,30 +806,33 @@ export async function registrarTiempoEventoMsAction(payload: {
       )
     }
 
-    try {
-      const { data: partExistente } = await supabaseAdmin
-        .from('participantes_simulacion')
-        .select('id')
-        .eq('simulacion_id', payload.eventoId)
-        .eq('usuario_id', payload.usuarioId)
-        .maybeSingle()
-
-      if (partExistente?.id) {
-        await supabaseAdmin
+    // Sincronizar participantes_simulacion legacy para cada integrante si aplica
+    for (const m of miembros) {
+      try {
+        const { data: partExistente } = await supabaseAdmin
           .from('participantes_simulacion')
-          .update({
-            tiempo_resultado_segundos: tiempoSegundos,
-            tiempo_ms: tiempoMs,
-            modalidad: modalidadValida,
-            asistio: true,
-          })
-          .eq('id', partExistente.id)
+          .select('id')
+          .eq('simulacion_id', payload.eventoId)
+          .eq('usuario_id', m.usuarioId)
+          .maybeSingle()
+
+        if (partExistente?.id) {
+          await supabaseAdmin
+            .from('participantes_simulacion')
+            .update({
+              tiempo_resultado_segundos: tiempoSegundos,
+              tiempo_ms: tiempoMs,
+              modalidad: modalidadValida,
+              asistio: true,
+            })
+            .eq('id', partExistente.id)
+        }
+      } catch {
+        // Ignorar si no aplica
       }
-    } catch {
-      // Ignorar si no aplica
+      revalidateAllEventPaths(payload.eventoId, m.usuarioId)
     }
 
-    revalidateAllEventPaths(payload.eventoId, payload.usuarioId)
     return {
       success: true,
       tiempoMs,
@@ -783,11 +895,17 @@ export async function toggleHeatsLiberadosEventoAction(
 }
 
 /**
- * 10. Inscribir o Actualizar Atleta en un Evento desde el Workspace Admin
+ * 10. Inscribir o Actualizar Atleta / Dupla en un Evento desde el Workspace Admin
+ *     - Si es una dupla con partnerUsuarioId (alta manual o edición), crea/actualiza AMBAS filas
+ *       bajo el mismo equipo_id respetando el orden [Titular] & [Compañero].
+ *     - Si el atleta ya pertenece a un equipo_id (ej. Drag & Drop de Heat o edición de Dorsal),
+ *       sincroniza dorsal, heat_asignado, salida_asignada y modalidad en AMBAS filas.
  */
 export async function guardarParticipanteEventoAdminAction(payload: {
   eventoId: string
   usuarioId: string
+  equipoId?: string | null
+  partnerUsuarioId?: string | null
   modalidad: ModalidadEvento
   dorsal?: string | null
   heatAsignado?: string | null
@@ -814,9 +932,216 @@ export async function guardarParticipanteEventoAdminAction(payload: {
       ? formatHora12h(payload.salidaAsignada.trim())
       : null
     const partnerLimpio = payload.partnerNombres?.trim() || null
+    const nowIso = new Date().toISOString()
 
     const supabaseAdmin = getAdminClient()
 
+    // Caso A: Inscripción o edición explícita de una Dupla con 2 atletas registrados
+    const partnerIdValido =
+      modalidadValida.startsWith('DUPLA_') &&
+      payload.partnerUsuarioId &&
+      payload.partnerUsuarioId !== payload.usuarioId
+        ? payload.partnerUsuarioId
+        : null
+
+    if (partnerIdValido) {
+      const miembrosPrevios = await resolverMiembrosEquipoAdmin(
+        supabaseAdmin,
+        payload.eventoId,
+        payload.usuarioId,
+        payload.equipoId
+      )
+      const equipoIdFinal =
+        payload.equipoId ||
+        miembrosPrevios.find((m) => m.equipoId)?.equipoId ||
+        crypto.randomUUID()
+
+      const { data: perfiles } = await supabaseAdmin
+        .from('usuarios')
+        .select('id, nombres')
+        .in('id', [payload.usuarioId, partnerIdValido])
+
+      const nombreTitular =
+        perfiles?.find((p: any) => p.id === payload.usuarioId)?.nombres ||
+        'Atleta'
+      const nombrePartner =
+        perfiles?.find((p: any) => p.id === partnerIdValido)?.nombres ||
+        partnerLimpio ||
+        'Compañero'
+
+      const { error: insErr } = await supabaseAdmin
+        .from('inscripciones_eventos')
+        .upsert(
+          [
+            {
+              evento_id: payload.eventoId,
+              usuario_id: payload.usuarioId,
+              modalidad: modalidadValida,
+              estado: 'CONFIRMADA',
+              equipo_id: equipoIdFinal,
+              partner_usuario_id: partnerIdValido,
+              partner_nombres: nombrePartner,
+              dorsal: dorsalLimpio,
+              heat_asignado: heatLimpio,
+              salida_asignada: salidaLimpia,
+              updated_at: nowIso,
+            },
+            {
+              evento_id: payload.eventoId,
+              usuario_id: partnerIdValido,
+              modalidad: modalidadValida,
+              estado: 'CONFIRMADA',
+              equipo_id: equipoIdFinal,
+              partner_usuario_id: payload.usuarioId,
+              partner_nombres: nombreTitular,
+              dorsal: dorsalLimpio,
+              heat_asignado: heatLimpio,
+              salida_asignada: salidaLimpia,
+              updated_at: nowIso,
+            },
+          ],
+          { onConflict: 'evento_id,usuario_id' }
+        )
+
+      if (insErr) {
+        return {
+          success: false,
+          error: 'Error al guardar inscripción de la dupla: ' + insErr.message,
+        }
+      }
+
+      // Preservar titularidad [Titular] & [Compañero] en invitaciones_duplas
+      try {
+        const { data: invExistente } = await supabaseAdmin
+          .from('invitaciones_duplas')
+          .select('id')
+          .eq('evento_id', payload.eventoId)
+          .eq('equipo_id', equipoIdFinal)
+          .maybeSingle()
+
+        if (!invExistente?.id) {
+          await supabaseAdmin.from('invitaciones_duplas').insert({
+            evento_id: payload.eventoId,
+            modalidad: modalidadValida,
+            remitente_id: payload.usuarioId,
+            destinatario_id: partnerIdValido,
+            estado: 'ACEPTADA',
+            equipo_id: equipoIdFinal,
+          })
+        }
+      } catch {
+        // No crítico si ya existe
+      }
+
+      const paresSync = [
+        { uid: payload.usuarioId, pNombre: nombrePartner },
+        { uid: partnerIdValido, pNombre: nombreTitular },
+      ]
+      for (const item of paresSync) {
+        await supabaseAdmin
+          .from('resultados_eventos')
+          .update({
+            modalidad: modalidadValida,
+            dorsal: dorsalLimpio,
+            heat_asignado: heatLimpio,
+            salida_asignada: salidaLimpia,
+            partner_nombres: item.pNombre,
+            updated_at: nowIso,
+          })
+          .eq('evento_id', payload.eventoId)
+          .eq('usuario_id', item.uid)
+
+        try {
+          await supabaseAdmin
+            .from('participantes_simulacion')
+            .update({
+              dorsal: dorsalLimpio,
+              heat_asignado: heatLimpio,
+              salida_asignada: salidaLimpia,
+              partner_nombres: item.pNombre,
+              modalidad: modalidadValida,
+            })
+            .eq('simulacion_id', payload.eventoId)
+            .eq('usuario_id', item.uid)
+        } catch {
+          // Ignorar si no aplica
+        }
+        revalidateAllEventPaths(payload.eventoId, item.uid)
+      }
+
+      return { success: true, equipoId: equipoIdFinal }
+    }
+
+    // Caso B: Actualización de participante individual O de dupla ya existente (Drag & Drop, Dorsal, Heat)
+    const miembros = await resolverMiembrosEquipoAdmin(
+      supabaseAdmin,
+      payload.eventoId,
+      payload.usuarioId,
+      payload.equipoId
+    )
+
+    if (miembros.length > 1) {
+      const filasUpsert = miembros.map((m) => ({
+        evento_id: payload.eventoId,
+        usuario_id: m.usuarioId,
+        modalidad: modalidadValida,
+        estado: 'CONFIRMADA',
+        equipo_id: m.equipoId,
+        partner_usuario_id: m.partnerUsuarioId,
+        partner_nombres: m.partnerNombres,
+        dorsal: dorsalLimpio,
+        heat_asignado: heatLimpio,
+        salida_asignada: salidaLimpia,
+        updated_at: nowIso,
+      }))
+
+      const { error: insErr } = await supabaseAdmin
+        .from('inscripciones_eventos')
+        .upsert(filasUpsert, { onConflict: 'evento_id,usuario_id' })
+
+      if (insErr) {
+        return {
+          success: false,
+          error: 'Error al sincronizar datos de la dupla: ' + insErr.message,
+        }
+      }
+
+      for (const m of miembros) {
+        await supabaseAdmin
+          .from('resultados_eventos')
+          .update({
+            modalidad: modalidadValida,
+            dorsal: dorsalLimpio,
+            heat_asignado: heatLimpio,
+            salida_asignada: salidaLimpia,
+            partner_nombres: m.partnerNombres,
+            updated_at: nowIso,
+          })
+          .eq('evento_id', payload.eventoId)
+          .eq('usuario_id', m.usuarioId)
+
+        try {
+          await supabaseAdmin
+            .from('participantes_simulacion')
+            .update({
+              dorsal: dorsalLimpio,
+              heat_asignado: heatLimpio,
+              salida_asignada: salidaLimpia,
+              partner_nombres: m.partnerNombres,
+              modalidad: modalidadValida,
+            })
+            .eq('simulacion_id', payload.eventoId)
+            .eq('usuario_id', m.usuarioId)
+        } catch {
+          // Ignorar si no aplica
+        }
+        revalidateAllEventPaths(payload.eventoId, m.usuarioId)
+      }
+
+      return { success: true }
+    }
+
+    // Inscripción / edición individual simple
     const { error: insErr } = await supabaseAdmin
       .from('inscripciones_eventos')
       .upsert(
@@ -829,7 +1154,7 @@ export async function guardarParticipanteEventoAdminAction(payload: {
           heat_asignado: heatLimpio,
           salida_asignada: salidaLimpia,
           partner_nombres: partnerLimpio,
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         },
         { onConflict: 'evento_id,usuario_id' }
       )
@@ -849,7 +1174,7 @@ export async function guardarParticipanteEventoAdminAction(payload: {
         heat_asignado: heatLimpio,
         salida_asignada: salidaLimpia,
         partner_nombres: partnerLimpio,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
       .eq('evento_id', payload.eventoId)
       .eq('usuario_id', payload.usuarioId)
@@ -870,7 +1195,7 @@ export async function guardarParticipanteEventoAdminAction(payload: {
       // Ignorar si no aplica
     }
 
-    revalidateAllEventPaths(payload.eventoId)
+    revalidateAllEventPaths(payload.eventoId, payload.usuarioId)
     return { success: true }
   } catch (err: any) {
     return {
@@ -916,10 +1241,10 @@ export async function autoAsignarHeatsPorEventoAction(eventoId: string) {
       }
     }
 
-    // 2. Obtener inscritos / participantes de ESTE evento
+    // 2. Obtener inscritos / participantes de ESTE evento (agrupando duplas por equipo_id en 1 solo cupo)
     const { data: inscripciones } = await supabaseAdmin
       .from('inscripciones_eventos')
-      .select('id, usuario_id, modalidad, dorsal, partner_nombres')
+      .select('id, usuario_id, modalidad, dorsal, partner_nombres, equipo_id, partner_usuario_id')
       .eq('evento_id', eventoId)
 
     const { data: resultadosEv } = await supabaseAdmin
@@ -932,48 +1257,61 @@ export async function autoAsignarHeatsPorEventoAction(eventoId: string) {
       .select('id, usuario_id, modalidad, dorsal, partner_nombres')
       .or(`simulacion_id.eq.${eventoId},evento_id.eq.${eventoId}`)
 
-    const participantesMap = new Map<
-      string,
-      {
-        usuarioId: string
-        modalidad: ModalidadEvento
-      }
-    >()
+    interface UnidadCompetitiva {
+      key: string
+      usuarioIds: string[]
+      modalidad: ModalidadEvento
+    }
+
+    const unidadesMap = new Map<string, UnidadCompetitiva>()
+    const usuariosProcesados = new Set<string>()
 
     inscripciones?.forEach((i: any) => {
-      if (i.usuario_id) {
-        participantesMap.set(i.usuario_id, {
-          usuarioId: i.usuario_id,
-          modalidad: VALID_MODALIDADES.includes(i.modalidad)
-            ? i.modalidad
-            : 'INDIVIDUAL_M',
+      if (!i.usuario_id) return
+      const mod: ModalidadEvento = VALID_MODALIDADES.includes(i.modalidad)
+        ? i.modalidad
+        : 'INDIVIDUAL_M'
+      const unitKey = i.equipo_id ? `eq:${i.equipo_id}` : `usr:${i.usuario_id}`
+      const existente = unidadesMap.get(unitKey)
+      if (!existente) {
+        unidadesMap.set(unitKey, {
+          key: unitKey,
+          usuarioIds: [i.usuario_id],
+          modalidad: mod,
         })
+      } else if (!existente.usuarioIds.includes(i.usuario_id)) {
+        existente.usuarioIds.push(i.usuario_id)
       }
+      usuariosProcesados.add(i.usuario_id)
     })
 
     resultadosEv?.forEach((r: any) => {
-      if (r.usuario_id && !participantesMap.has(r.usuario_id)) {
-        participantesMap.set(r.usuario_id, {
-          usuarioId: r.usuario_id,
+      if (r.usuario_id && !usuariosProcesados.has(r.usuario_id)) {
+        unidadesMap.set(`usr:${r.usuario_id}`, {
+          key: `usr:${r.usuario_id}`,
+          usuarioIds: [r.usuario_id],
           modalidad: VALID_MODALIDADES.includes(r.modalidad)
             ? r.modalidad
             : 'INDIVIDUAL_M',
         })
+        usuariosProcesados.add(r.usuario_id)
       }
     })
 
     partSim?.forEach((p: any) => {
-      if (p.usuario_id && !participantesMap.has(p.usuario_id)) {
-        participantesMap.set(p.usuario_id, {
-          usuarioId: p.usuario_id,
+      if (p.usuario_id && !usuariosProcesados.has(p.usuario_id)) {
+        unidadesMap.set(`usr:${p.usuario_id}`, {
+          key: `usr:${p.usuario_id}`,
+          usuarioIds: [p.usuario_id],
           modalidad: VALID_MODALIDADES.includes(p.modalidad)
             ? p.modalidad
             : 'INDIVIDUAL_M',
         })
+        usuariosProcesados.add(p.usuario_id)
       }
     })
 
-    if (participantesMap.size === 0) {
+    if (unidadesMap.size === 0) {
       return {
         success: false,
         error: 'Este evento aún no tiene atletas inscritos para asignar heats.',
@@ -981,7 +1319,7 @@ export async function autoAsignarHeatsPorEventoAction(eventoId: string) {
     }
 
     // 3. Obtener promedios históricos de los atletas inscritos
-    const userIds = Array.from(participantesMap.keys())
+    const userIds = Array.from(usuariosProcesados)
     const { data: tiempos } = await supabaseAdmin
       .from('tiempos_historicos')
       .select('usuario_id, tiempo_segundos, tiempo_ms')
@@ -1007,70 +1345,77 @@ export async function autoAsignarHeatsPorEventoAction(eventoId: string) {
       promMap.set(uid, Math.round(sum / arr.length))
     })
 
-    // 4. Asignar atletas respetando estrictamente la modalidad y capacidad_maxima de cada heat parametrizado
+    const getUnidadPromedio = (u: UnidadCompetitiva): number => {
+      const vals = u.usuarioIds
+        .map((uid) => promMap.get(uid) || 0)
+        .filter((v) => v > 0)
+      if (vals.length === 0) return 0
+      return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length)
+    }
+
+    // 4. Asignar equipos/atletas respetando estrictamente la modalidad y capacidad_maxima (1 dupla = 1 cupo)
     let totalAsignados = 0
     let totalSinCupo = 0
     const detalleSinCupo: string[] = []
 
     for (const modObj of MODALIDADES_EVENTO) {
-      const atletasModalidad = Array.from(participantesMap.values()).filter(
-        (p) => p.modalidad === modObj.code
+      const unidadesModalidad = Array.from(unidadesMap.values()).filter(
+        (u) => u.modalidad === modObj.code
       )
-      if (atletasModalidad.length === 0) continue
+      if (unidadesModalidad.length === 0) continue
 
-      // Ordenar atletas por promedio histórico de menor a mayor (más rápidos primero)
-      atletasModalidad.sort((a, b) => {
-        const promA = promMap.get(a.usuarioId) || 0
-        const promB = promMap.get(b.usuarioId) || 0
+      unidadesModalidad.sort((a, b) => {
+        const promA = getUnidadPromedio(a)
+        const promB = getUnidadPromedio(b)
         if (!promA && promB) return 1
         if (promA && !promB) return -1
         return promA - promB
       })
 
-      // Heats configurados exclusivamente para esta modalidad, en orden de numero ASC
       const heatsDeModalidad = heatsConfigurados
         .filter((h) => h.modalidad === modObj.code)
         .sort((a, b) => a.numero - b.numero)
 
-      let cursorAtleta = 0
+      let cursorUnidad = 0
 
       for (const heatCfg of heatsDeModalidad) {
         const cupos = Math.max(1, heatCfg.capacidad_maxima || 10)
-        const asignadosAEsteHeat = atletasModalidad.slice(
-          cursorAtleta,
-          cursorAtleta + cupos
+        const asignadosAEsteHeat = unidadesModalidad.slice(
+          cursorUnidad,
+          cursorUnidad + cupos
         )
-        cursorAtleta += asignadosAEsteHeat.length
+        cursorUnidad += asignadosAEsteHeat.length
 
-        for (const atleta of asignadosAEsteHeat) {
+        for (const unidad of asignadosAEsteHeat) {
           totalAsignados++
-          await persistirAsignacionHeatAtleta(
-            supabaseAdmin,
-            eventoId,
-            atleta.usuarioId,
-            atleta.modalidad,
-            heatCfg.nombre,
-            heatCfg.hora_salida || null
-          )
+          for (const uid of unidad.usuarioIds) {
+            await persistirAsignacionHeatAtleta(
+              supabaseAdmin,
+              eventoId,
+              uid,
+              unidad.modalidad,
+              heatCfg.nombre,
+              heatCfg.hora_salida || null
+            )
+          }
         }
       }
 
-      // Si sobraron atletas de esta modalidad porque no alcanzaron los cupos configurados
-      const sobrantes = atletasModalidad.slice(cursorAtleta)
+      const sobrantes = unidadesModalidad.slice(cursorUnidad)
       if (sobrantes.length > 0) {
         totalSinCupo += sobrantes.length
-        detalleSinCupo.push(
-          `${sobrantes.length} en ${modObj.label}`
-        )
-        for (const atletaSobrante of sobrantes) {
-          await persistirAsignacionHeatAtleta(
-            supabaseAdmin,
-            eventoId,
-            atletaSobrante.usuarioId,
-            atletaSobrante.modalidad,
-            null,
-            null
-          )
+        detalleSinCupo.push(`${sobrantes.length} en ${modObj.label}`)
+        for (const unidadSobrante of sobrantes) {
+          for (const uid of unidadSobrante.usuarioIds) {
+            await persistirAsignacionHeatAtleta(
+              supabaseAdmin,
+              eventoId,
+              uid,
+              unidadSobrante.modalidad,
+              null,
+              null
+            )
+          }
         }
       }
     }

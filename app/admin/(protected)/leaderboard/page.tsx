@@ -13,82 +13,18 @@ import {
   Evento,
   ModalidadEvento,
   MODALIDADES_EVENTO,
-  MODALIDADES_LABELS,
 } from '@/src/types'
-import { formatMsToTime, formatDiffMs, resolveTiempoMs } from '@/src/utils/time'
+import { resolveTiempoMs } from '@/src/utils/time'
+import {
+  agruparRegistrosPorEquipo,
+  inferirModalidadOficial,
+  RawParticipanteAgrupable,
+} from '@/src/lib/duplas-grouping'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 const ALL_MODALIDADES: ModalidadEvento[] = MODALIDADES_EVENTO.map((m) => m.code)
-
-function inferirModalidadDesdeCategoria(
-  nombreCategoria: string | null,
-  tipoCategoria: string | null,
-  partnerNombres: string | null,
-  modalidadDirecta?: string | null
-): {
-  modalidad: ModalidadEvento
-  categoriaNombre: string
-  categoriaTipo: 'individual' | 'dupla'
-} {
-  if (
-    modalidadDirecta &&
-    ALL_MODALIDADES.includes(modalidadDirecta as ModalidadEvento)
-  ) {
-    const mod = modalidadDirecta as ModalidadEvento
-    const esDupla = mod.startsWith('DUPLA_') || Boolean(partnerNombres?.trim())
-    return {
-      modalidad: mod,
-      categoriaNombre: nombreCategoria || MODALIDADES_LABELS[mod],
-      categoriaTipo: esDupla ? 'dupla' : 'individual',
-    }
-  }
-
-  const n = (nombreCategoria || '').toLowerCase()
-  const t = (tipoCategoria || '').toLowerCase()
-  const esDupla =
-    t === 'dupla' ||
-    t === 'duplas' ||
-    n.includes('dupla') ||
-    Boolean(partnerNombres?.trim())
-
-  if (esDupla) {
-    if (n.includes('mixt')) {
-      return {
-        modalidad: 'DUPLA_MIXTA',
-        categoriaNombre: nombreCategoria || MODALIDADES_LABELS.DUPLA_MIXTA,
-        categoriaTipo: 'dupla',
-      }
-    }
-    if (n.includes('fem') || n.includes('mujer')) {
-      return {
-        modalidad: 'DUPLA_F',
-        categoriaNombre: nombreCategoria || MODALIDADES_LABELS.DUPLA_F,
-        categoriaTipo: 'dupla',
-      }
-    }
-    return {
-      modalidad: 'DUPLA_M',
-      categoriaNombre: nombreCategoria || MODALIDADES_LABELS.DUPLA_M,
-      categoriaTipo: 'dupla',
-    }
-  }
-
-  if (n.includes('fem') || n.includes('mujer')) {
-    return {
-      modalidad: 'INDIVIDUAL_F',
-      categoriaNombre: nombreCategoria || MODALIDADES_LABELS.INDIVIDUAL_F,
-      categoriaTipo: 'individual',
-    }
-  }
-
-  return {
-    modalidad: 'INDIVIDUAL_M',
-    categoriaNombre: nombreCategoria || MODALIDADES_LABELS.INDIVIDUAL_M,
-    categoriaTipo: 'individual',
-  }
-}
 
 interface PageProps {
   searchParams?: Promise<{ eventoId?: string }>
@@ -106,156 +42,33 @@ export default async function LeaderboardPage({ searchParams }: PageProps) {
 
   const supabaseAdmin = getSupabaseAdminClient()
 
-  // 2. ÚNICA FUENTE DE VERDAD: Consultar todos los eventos desde public.eventos (excluyendo ARCHIVADO)
-  const { data: eventosData } = await supabaseAdmin
-    .from('eventos')
-    .select('*')
-    .neq('estado', 'ARCHIVADO')
-    .order('created_at', { ascending: false })
-
-  const eventosList: Evento[] = (eventosData || []).map((ev: any) => ({
-    id: ev.id,
-    nombre: ev.nombre,
-    tipo: ev.tipo === 'TEST' ? 'TEST' : 'SIMULACRO',
-    estado: ev.estado || 'BORRADOR',
-    fecha_evento: ev.fecha_evento || ev.created_at || null,
-    modalidades_activas: Array.isArray(ev.modalidades_activas)
-      ? ev.modalidades_activas
-      : ALL_MODALIDADES,
-    descripcion: ev.descripcion || null,
-    tabla_liberada: Boolean(ev.tabla_liberada),
-    heats_liberados: Boolean(ev.heats_liberados),
-    created_at: ev.created_at,
-  }))
-
-  // 3. Obtener todas las categorías oficiales
-  const { data: categoriasData } = await supabaseAdmin
-    .from('categorias')
-    .select('id, nombre, tipo')
-    .order('nombre', { ascending: true })
-
-  const categorias: Categoria[] = (categoriasData || []) as Categoria[]
-  const catMap = new Map(categorias.map((c) => [c.id, c]))
-
-  // 4. Obtener usuarios y tiempos históricos para promedios previos en milisegundos
-  const { data: usuariosData } = await supabaseAdmin
-    .from('usuarios')
-    .select('id, nombres, cedula, email')
-
-  const usuariosMap = new Map<string, { id: string; nombres: string; cedula?: string }>()
-  usuariosData?.forEach((u: any) => {
-    usuariosMap.set(u.id, {
-      id: u.id,
-      nombres: u.nombres || 'Atleta Sin Nombre',
-      cedula: u.cedula || undefined,
-    })
-  })
-
-  const { data: todosTiempos } = await supabaseAdmin
-    .from('tiempos_historicos')
-    .select('usuario_id, tiempo_segundos, tiempo_ms')
-
-  const tiemposMsMap = new Map<string, number[]>()
-  todosTiempos?.forEach((t: any) => {
-    const ms = resolveTiempoMs(t.tiempo_ms, t.tiempo_segundos)
-    if (t.usuario_id && ms && ms > 0) {
-      const list = tiemposMsMap.get(t.usuario_id) || []
-      list.push(ms)
-      tiemposMsMap.set(t.usuario_id, list)
-    }
-  })
-
-  // 5. Consolidar participantes y resultados por (evento_id, usuario_id) sin pérdida de campos
-  interface RawConsolidatedRecord {
-    id: string
-    eventoId: string
-    usuarioId: string
-    dorsal: string | null
-    heatAsignado: string | null
-    salidaAsignada: string | null
-    partnerNombres: string | null
-    categoriaId: string | null
-    categoriaNombre: string | null
-    categoriaTipoRaw: string | null
-    modalidadDirecta: string | null
-    tiempoMs: number | null
-    promedioPrevioMs: number | null
-  }
-
-  const consolidatedMap = new Map<string, RawConsolidatedRecord>()
-
-  const mergeRecord = (
-    eventoId: string,
-    usuarioId: string,
-    partial: Partial<RawConsolidatedRecord> & { id: string }
-  ) => {
-    const key = `${eventoId}:${usuarioId}`
-    const existing = consolidatedMap.get(key)
-    if (!existing) {
-      consolidatedMap.set(key, {
-        id: partial.id,
-        eventoId,
-        usuarioId,
-        dorsal: partial.dorsal ?? null,
-        heatAsignado: partial.heatAsignado ?? null,
-        salidaAsignada: partial.salidaAsignada ?? null,
-        partnerNombres: partial.partnerNombres ?? null,
-        categoriaId: partial.categoriaId ?? null,
-        categoriaNombre: partial.categoriaNombre ?? null,
-        categoriaTipoRaw: partial.categoriaTipoRaw ?? null,
-        modalidadDirecta: partial.modalidadDirecta ?? null,
-        tiempoMs:
-          typeof partial.tiempoMs === 'number' && partial.tiempoMs > 0
-            ? partial.tiempoMs
-            : null,
-        promedioPrevioMs:
-          typeof partial.promedioPrevioMs === 'number' &&
-          partial.promedioPrevioMs > 0
-            ? partial.promedioPrevioMs
-            : null,
-      })
-    } else {
-      consolidatedMap.set(key, {
-        ...existing,
-        dorsal: existing.dorsal || partial.dorsal || null,
-        heatAsignado: existing.heatAsignado || partial.heatAsignado || null,
-        salidaAsignada: existing.salidaAsignada || partial.salidaAsignada || null,
-        partnerNombres: existing.partnerNombres || partial.partnerNombres || null,
-        categoriaId: existing.categoriaId || partial.categoriaId || null,
-        categoriaNombre:
-          existing.categoriaNombre || partial.categoriaNombre || null,
-        categoriaTipoRaw:
-          existing.categoriaTipoRaw || partial.categoriaTipoRaw || null,
-        modalidadDirecta:
-          existing.modalidadDirecta || partial.modalidadDirecta || null,
-        tiempoMs:
-          existing.tiempoMs && existing.tiempoMs > 0
-            ? existing.tiempoMs
-            : typeof partial.tiempoMs === 'number' && partial.tiempoMs > 0
-            ? partial.tiempoMs
-            : null,
-        promedioPrevioMs:
-          existing.promedioPrevioMs && existing.promedioPrevioMs > 0
-            ? existing.promedioPrevioMs
-            : typeof partial.promedioPrevioMs === 'number' &&
-              partial.promedioPrevioMs > 0
-            ? partial.promedioPrevioMs
-            : null,
-      })
-    }
-  }
-
-  const { data: resultadosData } = await supabaseAdmin
-    .from('resultados_eventos')
-    .select('*')
-
-  const { data: inscripcionesData } = await supabaseAdmin
-    .from('inscripciones_eventos')
-    .select('*')
-
-  const { data: participantesData } = await supabaseAdmin
-    .from('participantes_simulacion')
-    .select(`
+  // 2. Consultar eventos, categorías, usuarios, tiempos, inscripciones, resultados e invitaciones aceptadas
+  const [
+    { data: eventosData },
+    { data: categoriasData },
+    { data: usuariosData },
+    { data: todosTiempos },
+    { data: resultadosData },
+    { data: inscripcionesData },
+    { data: participantesData },
+    { data: invitacionesAceptadas },
+  ] = await Promise.all([
+    supabaseAdmin
+      .from('eventos')
+      .select('*')
+      .neq('estado', 'ARCHIVADO')
+      .order('created_at', { ascending: false }),
+    supabaseAdmin
+      .from('categorias')
+      .select('id, nombre, tipo')
+      .order('nombre', { ascending: true }),
+    supabaseAdmin.from('usuarios').select('id, nombres, cedula, email'),
+    supabaseAdmin
+      .from('tiempos_historicos')
+      .select('usuario_id, tiempo_segundos, tiempo_ms'),
+    supabaseAdmin.from('resultados_eventos').select('*'),
+    supabaseAdmin.from('inscripciones_eventos').select('*'),
+    supabaseAdmin.from('participantes_simulacion').select(`
       id,
       simulacion_id,
       evento_id,
@@ -275,7 +88,169 @@ export default async function LeaderboardPage({ searchParams }: PageProps) {
         nombre,
         tipo
       )
-    `)
+    `),
+    supabaseAdmin
+      .from('invitaciones_duplas')
+      .select('equipo_id, remitente_id')
+      .eq('estado', 'ACEPTADA')
+      .not('equipo_id', 'is', null),
+  ])
+
+  const eventosList: Evento[] = (eventosData || []).map((ev: any) => ({
+    id: ev.id,
+    nombre: ev.nombre,
+    tipo: ev.tipo === 'TEST' ? 'TEST' : 'SIMULACRO',
+    estado: ev.estado || 'BORRADOR',
+    fecha_evento: ev.fecha_evento || ev.created_at || null,
+    modalidades_activas: Array.isArray(ev.modalidades_activas)
+      ? ev.modalidades_activas
+      : ALL_MODALIDADES,
+    descripcion: ev.descripcion || null,
+    tabla_liberada: Boolean(ev.tabla_liberada),
+    heats_liberados: Boolean(ev.heats_liberados),
+    created_at: ev.created_at,
+  }))
+
+  const categorias: Categoria[] = (categoriasData || []) as Categoria[]
+  const catMap = new Map(categorias.map((c) => [c.id, c]))
+
+  const usuariosMap = new Map<
+    string,
+    { id: string; nombres: string; cedula?: string; email?: string }
+  >()
+  usuariosData?.forEach((u: any) => {
+    usuariosMap.set(u.id, {
+      id: u.id,
+      nombres: u.nombres || 'Atleta Sin Nombre',
+      cedula: u.cedula || undefined,
+      email: u.email || undefined,
+    })
+  })
+
+  const tiemposMsMap = new Map<string, number[]>()
+  todosTiempos?.forEach((t: any) => {
+    const ms = resolveTiempoMs(t.tiempo_ms, t.tiempo_segundos)
+    if (t.usuario_id && ms && ms > 0) {
+      const list = tiemposMsMap.get(t.usuario_id) || []
+      list.push(ms)
+      tiemposMsMap.set(t.usuario_id, list)
+    }
+  })
+
+  const remitentesPorEquipo = new Map<string, string>()
+  invitacionesAceptadas?.forEach((inv: any) => {
+    if (inv.equipo_id && inv.remitente_id) {
+      remitentesPorEquipo.set(inv.equipo_id, inv.remitente_id)
+    }
+  })
+
+  // 3. Consolidar por (evento_id, usuario_id) antes de agrupar duplas por equipo_id
+  interface RawConsolidatedRecord {
+    id: string
+    eventoId: string
+    usuarioId: string
+    equipoId: string | null
+    partnerUsuarioId: string | null
+    dorsal: string | null
+    heatAsignado: string | null
+    salidaAsignada: string | null
+    partnerNombres: string | null
+    categoriaId: string | null
+    categoriaNombre: string | null
+    categoriaTipoRaw: string | null
+    modalidadDirecta: string | null
+    tiempoMs: number | null
+    promedioPrevioMs: number | null
+    createdAt: string | null
+  }
+
+  const consolidatedMap = new Map<string, RawConsolidatedRecord>()
+
+  const mergeRecord = (
+    eventoId: string,
+    usuarioId: string,
+    partial: Partial<RawConsolidatedRecord> & { id: string }
+  ) => {
+    const key = `${eventoId}:${usuarioId}`
+    const existing = consolidatedMap.get(key)
+    if (!existing) {
+      consolidatedMap.set(key, {
+        id: partial.id,
+        eventoId,
+        usuarioId,
+        equipoId: partial.equipoId ?? null,
+        partnerUsuarioId: partial.partnerUsuarioId ?? null,
+        dorsal: partial.dorsal ?? null,
+        heatAsignado: partial.heatAsignado ?? null,
+        salidaAsignada: partial.salidaAsignada ?? null,
+        partnerNombres: partial.partnerNombres ?? null,
+        categoriaId: partial.categoriaId ?? null,
+        categoriaNombre: partial.categoriaNombre ?? null,
+        categoriaTipoRaw: partial.categoriaTipoRaw ?? null,
+        modalidadDirecta: partial.modalidadDirecta ?? null,
+        tiempoMs:
+          typeof partial.tiempoMs === 'number' && partial.tiempoMs > 0
+            ? partial.tiempoMs
+            : null,
+        promedioPrevioMs:
+          typeof partial.promedioPrevioMs === 'number' &&
+            partial.promedioPrevioMs > 0
+            ? partial.promedioPrevioMs
+            : null,
+        createdAt: partial.createdAt ?? null,
+      })
+    } else {
+      consolidatedMap.set(key, {
+        ...existing,
+        equipoId: existing.equipoId || partial.equipoId || null,
+        partnerUsuarioId:
+          existing.partnerUsuarioId || partial.partnerUsuarioId || null,
+        dorsal: existing.dorsal || partial.dorsal || null,
+        heatAsignado: existing.heatAsignado || partial.heatAsignado || null,
+        salidaAsignada:
+          existing.salidaAsignada || partial.salidaAsignada || null,
+        partnerNombres:
+          existing.partnerNombres || partial.partnerNombres || null,
+        categoriaId: existing.categoriaId || partial.categoriaId || null,
+        categoriaNombre:
+          existing.categoriaNombre || partial.categoriaNombre || null,
+        categoriaTipoRaw:
+          existing.categoriaTipoRaw || partial.categoriaTipoRaw || null,
+        modalidadDirecta:
+          existing.modalidadDirecta || partial.modalidadDirecta || null,
+        tiempoMs:
+          existing.tiempoMs && existing.tiempoMs > 0
+            ? existing.tiempoMs
+            : typeof partial.tiempoMs === 'number' && partial.tiempoMs > 0
+              ? partial.tiempoMs
+              : null,
+        promedioPrevioMs:
+          existing.promedioPrevioMs && existing.promedioPrevioMs > 0
+            ? existing.promedioPrevioMs
+            : typeof partial.promedioPrevioMs === 'number' &&
+              partial.promedioPrevioMs > 0
+              ? partial.promedioPrevioMs
+              : null,
+        createdAt: existing.createdAt || partial.createdAt || null,
+      })
+    }
+  }
+
+  inscripcionesData?.forEach((ins: any) => {
+    if (!ins.evento_id || !ins.usuario_id || ins.estado === 'CANCELADA') return
+    mergeRecord(ins.evento_id, ins.usuario_id, {
+      id: ins.id,
+      equipoId: ins.equipo_id || null,
+      partnerUsuarioId: ins.partner_usuario_id || null,
+      dorsal: ins.dorsal,
+      heatAsignado: ins.heat_asignado,
+      salidaAsignada: ins.salida_asignada,
+      partnerNombres: ins.partner_nombres,
+      modalidadDirecta: ins.modalidad,
+      tiempoMs: null,
+      createdAt: ins.created_at || null,
+    })
+  })
 
   resultadosData?.forEach((r: any) => {
     if (!r.evento_id || !r.usuario_id) return
@@ -289,6 +264,7 @@ export default async function LeaderboardPage({ searchParams }: PageProps) {
       tiempoMs: typeof r.tiempo_ms === 'number' ? r.tiempo_ms : null,
       promedioPrevioMs:
         typeof r.promedio_previo_ms === 'number' ? r.promedio_previo_ms : null,
+      createdAt: r.created_at || null,
     })
   })
 
@@ -316,70 +292,86 @@ export default async function LeaderboardPage({ searchParams }: PageProps) {
     })
   })
 
-  inscripcionesData?.forEach((ins: any) => {
-    if (!ins.evento_id || !ins.usuario_id) return
-    mergeRecord(ins.evento_id, ins.usuario_id, {
-      id: ins.id,
-      dorsal: ins.dorsal,
-      heatAsignado: ins.heat_asignado,
-      salidaAsignada: ins.salida_asignada,
-      partnerNombres: ins.partner_nombres,
-      modalidadDirecta: ins.modalidad,
-      tiempoMs: null,
-    })
-  })
-
-  const itemsPorEvento: Record<string, AtletaLeaderboardItem[]> = {}
-
-  consolidatedMap.forEach((rec) => {
-    const usr = usuariosMap.get(rec.usuarioId)
+  // 4. Agrupar duplas por (eventoId, equipoId) en 1 solo equipo competitivo ordenado [Remitente] & [Destinatario]
+  const registrosPlanos: RawParticipanteAgrupable[] = Array.from(
+    consolidatedMap.values()
+  ).map((rec) => {
     const testsMs = tiemposMsMap.get(rec.usuarioId) || []
     const sumaMs = testsMs.reduce((acc, v) => acc + v, 0)
     const promCalculadoMs =
       testsMs.length > 0 ? Math.round(sumaMs / testsMs.length) : 0
-
     const promMs =
       typeof rec.promedioPrevioMs === 'number' && rec.promedioPrevioMs > 0
         ? rec.promedioPrevioMs
         : promCalculadoMs
 
-    const resultadoMs =
-      typeof rec.tiempoMs === 'number' && rec.tiempoMs > 0 ? rec.tiempoMs : null
-
-    const diffMs = resultadoMs !== null && promMs > 0 ? resultadoMs - promMs : null
-
     const { modalidad, categoriaNombre, categoriaTipo } =
-      inferirModalidadDesdeCategoria(
+      inferirModalidadOficial(
         rec.categoriaNombre,
         rec.categoriaTipoRaw,
         rec.partnerNombres,
         rec.modalidadDirecta
       )
 
-    const list = itemsPorEvento[rec.eventoId] || []
-    list.push({
-      id: `${rec.eventoId}-${rec.usuarioId}`,
+    return {
+      id: rec.id,
       eventoId: rec.eventoId,
       usuarioId: rec.usuarioId,
-      dorsal: rec.dorsal || null,
-      posicion: null,
-      nombres: usr?.nombres || 'Atleta Sin Nombre',
-      partnerNombres: rec.partnerNombres?.trim() || null,
-      cedula: usr?.cedula,
+      equipoId: rec.equipoId,
+      partnerUsuarioId: rec.partnerUsuarioId,
+      partnerNombres: rec.partnerNombres,
+      dorsal: rec.dorsal,
+      heatAsignado: rec.heatAsignado,
+      salidaAsignada: rec.salidaAsignada,
       modalidad,
       categoriaId: rec.categoriaId || modalidad,
       categoriaNombre,
       categoriaTipo,
-      heatAsignado: rec.heatAsignado?.trim() || 'Sin Asignar',
-      salidaAsignada: rec.salidaAsignada?.trim() || null,
+      tiempoMs:
+        typeof rec.tiempoMs === 'number' && rec.tiempoMs > 0
+          ? rec.tiempoMs
+          : null,
       promedioMs: promMs,
-      promedioFormato: formatMsToTime(promMs),
-      tiempoMs: resultadoMs,
-      tiempoFormato: resultadoMs ? formatMsToTime(resultadoMs) : null,
-      diferenciaMs: diffMs,
-      diferenciaTexto: formatDiffMs(diffMs),
+      createdAt: rec.createdAt,
+    }
+  })
+
+  const agrupados = agruparRegistrosPorEquipo({
+    registros: registrosPlanos,
+    usuariosMap,
+    remitentesPorEquipo,
+  })
+
+  const itemsPorEvento: Record<string, AtletaLeaderboardItem[]> = {}
+  agrupados.forEach((g) => {
+    const list = itemsPorEvento[g.eventoId] || []
+    list.push({
+      id: g.id,
+      eventoId: g.eventoId,
+      equipoId: g.equipoId,
+      usuarioId: g.usuarioId,
+      partnerUsuarioId: g.partnerUsuarioId,
+      dorsal: g.dorsal,
+      posicion: null,
+      nombres: g.nombres,
+      partnerNombres: g.partnerNombres,
+      cedula: g.cedula,
+      partnerCedula: g.partnerCedula,
+      cedulasTexto: g.cedulasTexto,
+      modalidad: g.modalidad,
+      categoriaId: g.categoriaId,
+      categoriaNombre: g.categoriaNombre,
+      categoriaTipo: g.categoriaTipo,
+      heatAsignado: g.heatAsignado || 'Sin Asignar',
+      salidaAsignada: g.salidaAsignada,
+      promedioMs: g.promedioMs,
+      promedioFormato: g.promedioFormato,
+      tiempoMs: g.tiempoMs,
+      tiempoFormato: g.tiempoFormato,
+      diferenciaMs: g.diferenciaMs,
+      diferenciaTexto: g.diferenciaTexto,
     })
-    itemsPorEvento[rec.eventoId] = list
+    itemsPorEvento[g.eventoId] = list
   })
 
   return (

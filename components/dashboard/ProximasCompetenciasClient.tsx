@@ -89,6 +89,11 @@ function TarjetaCompetenciaEditorial({
   const [inscripcionActual, setInscripcionActual] = useState<
     InscripcionEvento | undefined
   >(inscripcionInicial)
+
+  // Sincronizar inmediatamente cuando el servidor refresca (ej. tras aceptar invitación de dupla)
+  useEffect(() => {
+    setInscripcionActual(inscripcionInicial)
+  }, [inscripcionInicial])
   const [modalidadSeleccionada, setModalidadSeleccionada] =
     useState<ModalidadEvento>(
       inscripcionInicial?.modalidad ||
@@ -113,7 +118,9 @@ function TarjetaCompetenciaEditorial({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submitLockRef = useRef<boolean>(false)
 
-  const yaInscrito = Boolean(inscripcionActual)
+  const yaInscrito = Boolean(
+    inscripcionActual && inscripcionActual.estado !== 'CANCELADA'
+  )
   const esDupla = modalidadSeleccionada.startsWith('DUPLA_')
   const tieneInvitacionPendiente = invitacionEnviada?.estado === 'PENDIENTE'
 
@@ -161,6 +168,10 @@ function TarjetaCompetenciaEditorial({
         )
         router.refresh()
       } else {
+        if (res.alreadyRegistered && res.data) {
+          setInscripcionActual(res.data)
+          router.refresh()
+        }
         toast.error(res.error || 'No se pudo completar la inscripción.')
       }
     } catch {
